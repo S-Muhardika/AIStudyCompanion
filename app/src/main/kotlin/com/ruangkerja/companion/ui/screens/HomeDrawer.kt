@@ -34,7 +34,7 @@ import com.ruangkerja.companion.ui.theme.*
 // [FIX, 22 Sep] Gak private lagi — dipanggil dari RuangKerjaApp (MainActivity.kt) sekarang,
 // soalnya ModalNavigationDrawer yang make dia udah pindah ke sana. ──
 @Composable
-fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDraft: (Draft) -> Unit, onNewDraft: () -> Unit, onDeleteDraft: (Draft) -> Unit, onMoveDraft: (Draft) -> Unit, onSettings: () -> Unit, onNotifications: () -> Unit) {
+fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDraft: (Draft) -> Unit, onNewDraft: () -> Unit, onDeleteDraft: (Draft) -> Unit, onMoveDraft: (Draft) -> Unit, onToggleFavoriteDraft: (Draft) -> Unit, onSettings: () -> Unit, onNotifications: () -> Unit) {
     // Lebar dinaikin sedikit (280→312dp) & radius sudut dihapus total (RectangleShape) —
     // drawer sekarang persegi tegas, bukan melengkung di sisi kanannya.
     ModalDrawerSheet(drawerContainerColor = AppBgCard, drawerContentColor = AppText, drawerShape = RectangleShape, modifier = Modifier.width(312.dp)) {
@@ -66,7 +66,7 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
             } else {
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(drafts, key = { it.id }) { d ->
-                        HomeDrawerRow(d, onClick = { onOpenDraft(d) }, onDelete = { onDeleteDraft(d) }, onMove = { onMoveDraft(d) })
+                        HomeDrawerRow(d, onClick = { onOpenDraft(d) }, onDelete = { onDeleteDraft(d) }, onMove = { onMoveDraft(d) }, onToggleFavorite = { onToggleFavoriteDraft(d) })
                     }
                 }
             }
@@ -106,9 +106,9 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
 }
 
 @Composable
-private fun HomeDrawerRow(d: Draft, onClick: () -> Unit, onDelete: () -> Unit, onMove: () -> Unit) {
+private fun HomeDrawerRow(d: Draft, onClick: () -> Unit, onDelete: () -> Unit, onMove: () -> Unit, onToggleFavorite: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
-    // [UBAH, 19 Okt] Logic cuplikan diekstrak ke util/ChapterNamer.kt (draftDisplayTitle) biar
+    // [UBAH, 19 Okt] Logic cuplikan diekstrak ke util/DraftNaming.kt (draftDisplayTitle) biar
     // dipakai bareng popup saran & NotificationCenterScreen juga — bukan cuma di drawer ini.
     val preview = draftDisplayTitle(d)
     val editedDate = remember(d.updatedAt) { DateUtils.formatDisplayDate(d.updatedAt) }
@@ -141,6 +141,8 @@ private fun HomeDrawerRow(d: Draft, onClick: () -> Unit, onDelete: () -> Unit, o
                 // Icons.Default.Folder dipilih (bukan ikon panah/"move") biar aman dari resiko
                 // mismatch namespace AutoMirrored kayak yang sempat bikin build gagal sebelumnya.
                 CardMenuAction("Pindahkan", Icons.Default.Folder, onClick = onMove),
+                // [BARU, 27 Nov] Satu-satunya jalan menandai draft sebagai Favorit.
+                CardMenuAction(if (d.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (d.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = onToggleFavorite),
                 CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
             )
         )

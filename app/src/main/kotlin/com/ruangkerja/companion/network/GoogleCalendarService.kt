@@ -1,8 +1,8 @@
 package com.ruangkerja.companion.network
 
 // Reminder Google Calendar (lihat reminders.overrides di GCalEventReq) relatif LEBIH bisa
-// diandalkan daripada CalendarService (infra Google, bukan tergantung app Kalender/kebijakan
-// baterai OEM) — tapi tetap bukan jaminan dari RKR sendiri. Hubungan lengkap CalendarService vs
+// diandalkan daripada DeviceCalendarService (infra Google, bukan tergantung app Kalender/kebijakan
+// baterai OEM) — tapi tetap bukan jaminan dari RKR sendiri. Hubungan lengkap DeviceCalendarService vs
 // GoogleCalendarService vs NotificationHelper: lihat komentar di atas AppViewModel.addTask().
 
 import kotlinx.coroutines.CancellationException
@@ -21,7 +21,7 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
- * Kalender GOOGLE user sendiri (via REST Calendar API v3) — beda dari CalendarService.kt yang
+ * Kalender GOOGLE user sendiri (via REST Calendar API v3) — beda dari DeviceCalendarService.kt yang
  * nulis ke Calendar Provider ON-DEVICE (bisa kalender siapa aja yang kebetulan "primary" di HP).
  * Butuh access token dengan scope https://www.googleapis.com/auth/calendar.events, didapat dari
  * GoogleCalendarAuth (auth/GoogleCalendarAuth.kt) — file ini SENGAJA gak tau apa-apa soal
@@ -64,9 +64,9 @@ object GoogleCalendarService {
         }
     }
 
-    /** deadlineDate format "yyyy-MM-dd" — sama persis kontrak yang dipakai CalendarService.kt.
+    /** deadlineDate format "yyyy-MM-dd" — sama persis kontrak yang dipakai DeviceCalendarService.kt.
      * Event dibikin jam 09.00–10.00 WIB, pengingat 1 hari & 1 jam sebelumnya — niru persis
-     * konvensi CalendarService.addTask() biar perilakunya konsisten dari sisi user, terlepas
+     * konvensi DeviceCalendarService.addTask() biar perilakunya konsisten dari sisi user, terlepas
      * dari jalur mana yang kepake (device atau akun Google). */
     suspend fun addTask(accessToken: String, title: String, description: String = "", deadlineDate: String): String = withContext(Dispatchers.IO) {
         val start = DateUtils.deadlineZoned(deadlineDate, 9, 0) ?: throw Exception("Format tanggal tidak valid.")
@@ -101,7 +101,7 @@ object GoogleCalendarService {
     }
 
     /** 404/410 dianggap sukses (event-nya emang udah gak ada) — sama semangatnya kayak
-     * CalendarService.deleteTask yang juga fire-and-forget dari sisi pemanggil. */
+     * DeviceCalendarService.deleteTask yang juga fire-and-forget dari sisi pemanggil. */
     suspend fun deleteTask(accessToken: String, eventId: String) = withContext(Dispatchers.IO) {
         val request = Request.Builder().url("$BASE/$eventId").addHeader("Authorization", "Bearer $accessToken").delete().build()
         try {

@@ -17,3 +17,21 @@ internal fun isTableSeparator(line: String): Boolean {
 }
 
 internal fun isQuoteLine(line: String): Boolean = line.trimStart().let { it == ">" || it.startsWith("> ") }
+
+// [BARU, 21 Nov — Kelompok A audit SOLID, perbaikan DRY ReportPdfBuilder] Buang prefix "> " dari
+// baris kutipan, versi FULL-TRIM (buang SEMUA whitespace sebelum ">" dan SEMUA whitespace setelah
+// ">", bukan cuma satu spasi) — persis perilaku yang SEBELUMNYA diketik ulang inline 2x di
+// ReportPdfBuilder.parseMdLines() sebagai `line.trim().removePrefix(">").trim()` /
+// `lines[j].trim().removePrefix(">").trim()`. SENGAJA dibuat fungsi BARU di sini (BUKAN
+// nyambungin ReportPdfBuilder ke stripQuotePrefix() yang udah ada di editor/controller/
+// BlockManager.kt) — audit awal ngira keduanya identik (sama-sama "buang prefix kutipan"), tapi
+// pas dicek ulang teliti, BlockManager punya aturan SEDIKIT lebih sempit (trimStart() + cuma
+// buang SATU spasi setelah ">", bukan trim() penuh) — buat baris semacam ">   teks" (banyak spasi
+// setelah ">") atau baris mentah yang belum di-trim sama sekali, hasilnya BEDA (nyisa whitespace
+// ekstra kalau pakai punya BlockManager). BlockManager.kt SENGAJA TIDAK disentuh sama sekali di
+// ronde ini — itu file yang baru dapet hotfix defensif v2.2.47 soal crash Materi (lihat
+// CHANGELOG), jadi bukan tempat yang aman buat iseng nyamain whitespace-handling walau kelihatan
+// kecil. Fungsi ini HANYA dipakai ReportPdfBuilder — nol ubahan perilaku PDF yang dihasilkan,
+// murni pindahin 2 baris reimplementasi identik jadi 1 fungsi bersama. [TIDAK DIUJI DI COMPILER]
+// sama kayak seluruh ronde Kelompok A — lihat CHANGELOG.
+internal fun stripQuotePrefix(line: String): String = line.trim().removePrefix(">").trim()

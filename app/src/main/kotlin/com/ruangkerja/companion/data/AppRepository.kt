@@ -83,7 +83,12 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
         materialIds.forEach { syncMeta.recordTombstone(SyncEntity.MATERIAL, it) }
     }
 
-    suspend fun applyRemoteUpsertWorkspace(w: Workspace) = db.insertWorkspace(w) // insertWorkspace lokal udah upsert-by-id
+    // [FIX, 27 Nov] `favorited` LOKAL-SAJA (gak ada di server) — dulu ke-reset ke false tiap pull.
+    // insertWorkspace lokal udah upsert-by-id.
+    suspend fun applyRemoteUpsertWorkspace(w: Workspace) {
+        val local = db.workspacesFlow().first().firstOrNull { it.id == w.id }
+        db.insertWorkspace(if (local != null) w.copy(favorited = local.favorited) else w)
+    }
     suspend fun applyRemoteDeleteWorkspace(id: String) = db.deleteWorkspace(id)
 
     // ── Chapter ─────────────────────────────────────────────────────────
@@ -108,7 +113,11 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // maupun UPDATE hasil pull — beda sama updateChapter lokal yang cuma .map{} (no-op diam-diam
     // kalau id-nya belum ada sama sekali di list, yang justru kasus paling umum pas nge-pull
     // chapter BARU dari device lain).
-    suspend fun applyRemoteUpsertChapter(c: Chapter) = db.insertChapter(c)
+    // [FIX, 27 Nov] `favorited` lokal-saja dipertahankan (lihat applyRemoteUpsertWorkspace).
+    suspend fun applyRemoteUpsertChapter(c: Chapter) {
+        val local = db.chapter(c.id)
+        db.insertChapter(if (local != null) c.copy(favorited = local.favorited) else c)
+    }
     suspend fun applyRemoteDeleteChapter(id: String) = db.deleteChapter(id)
 
     // ── Material ────────────────────────────────────────────────────────
@@ -127,7 +136,11 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // PENTING: pakai db.updateMaterial (BUKAN db.insertMaterial!) — insertMaterial lokal cuma
     // append POLOS tanpa cek id (lihat LocalStorage.kt), bakal bikin baris DOBEL kalau materialnya
     // udah ada lokal dan ke-pull ulang lagi. updateMaterial lokal yang justru upsert-by-id benar.
-    suspend fun applyRemoteUpsertMaterial(m: Material) = db.updateMaterial(m)
+    // [FIX, 27 Nov] `favorited` lokal-saja dipertahankan (lihat applyRemoteUpsertWorkspace).
+    suspend fun applyRemoteUpsertMaterial(m: Material) {
+        val local = db.allMaterialsOnce().firstOrNull { it.id == m.id }
+        db.updateMaterial(if (local != null) m.copy(favorited = local.favorited) else m)
+    }
     suspend fun applyRemoteDeleteMaterial(id: String) = db.deleteMaterial(id)
 
     // [BARU] Chunk materi buat RAG (Diskusi grounded) — TIDAK disinkronkan, lihat schema.sql
@@ -173,7 +186,8 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // (RemoteTask di SyncModels.kt memang sengaja nggak pernah bawa field ini).
     suspend fun applyRemoteUpsertTask(remote: Task) {
         val existing = db.tasksFlow().first().find { it.id == remote.id }
-        val merged = remote.copy(calendarEventId = existing?.calendarEventId)
+        // [FIX, 27 Nov] `favorited` lokal-saja juga dipertahankan (bareng calendarEventId).
+        val merged = remote.copy(calendarEventId = existing?.calendarEventId, favorited = existing?.favorited ?: false)
         if (existing != null) db.updateTask(merged) else db.insertTask(merged)
     }
     suspend fun applyRemoteDeleteTask(id: String) = db.deleteTask(id)
@@ -217,9 +231,31 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
 
     // Sama kasusnya kayak Task barusan — insertDraft/updateDraft lokal sendiri-sendiri bukan
     // upsert yang aman, jadi cek keberadaannya dulu.
+    // [FIX, 27 Nov — judul draft hilang tiap sinkron] Dulu `db.updateDraft(remote)` MENGGANTI
+    // seluruh Draft lokal dengan versi remote — padahal remote cuma bawa id/content/timestamp
+    // (judul pun gak ada di server), jadi tiap draft yang baru di-push (dan otomatis ikut ke-pull
+    // balik, karena pull baca `updated_at > watermark`) kehilangan judul, snooze, daftar abaikan,
+    // dan flag favorit-nya. Sekarang di-MERGE: title/content/createdAt/updatedAt dari remote
+    // (updatedAt remote dipertahankan, TIDAK distempel baru), field LOKAL-SAJA dipertahankan dari
+    // draft yang ada. Satu pengecualian: kalau title remote KOSONG tapi lokal terisi, pakai yang
+    // lokal — melindungi baris lama di server (dibikin sebelum kolom title ada, atau di-push app
+    // versi lama) dari menghapus judul yang masih ada di HP. Konsekuensi yang diterima: judul yang
+    // sengaja dikosongkan di perangkat lain gak ikut merambat ke sini.
     suspend fun applyRemoteUpsertDraft(remote: Draft) {
-        val exists = db.draftsFlow().first().any { it.id == remote.id }
-        if (exists) db.updateDraft(remote) else db.insertDraft(remote)
+        val local = db.draftsFlow().first().firstOrNull { it.id == remote.id }
+        if (local == null) {
+            db.insertDraft(remote)
+        } else {
+            db.updateDraft(
+                remote.copy(
+                    title = remote.title.ifBlank { local.title },
+                    dismissedMatchWorkspaceId = local.dismissedMatchWorkspaceId,
+                    dismissedMatchWorkspaceIds = local.dismissedMatchWorkspaceIds,
+                    snoozedMatchUntil = local.snoozedMatchUntil,
+                    favorited = local.favorited
+                )
+            )
+        }
     }
     suspend fun applyRemoteDeleteDraft(id: String) = db.deleteDraft(id)
 

@@ -30,7 +30,7 @@ import java.util.Locale
  *
  * userZoneId di bawah ini PERSIS konsep "DateTimeConfig → userZoneId → DateUtils" di dokumen,
  * cuma digabung jadi satu file (app ini kecil, satu object cukup) — SATU-SATUNYA tempat
- * "Asia/Jakarta" ditulis. File lain (NotificationHelper, CalendarService, dst.) ambil dari sini,
+ * "Asia/Jakarta" ditulis. File lain (NotificationHelper, DeviceCalendarService, dst.) ambil dari sini,
  * BUKAN nulis ZoneId/TimeZone sendiri.
  */
 object DateUtils {
@@ -83,7 +83,7 @@ object DateUtils {
         Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate().toString()
 
     // ── Deadline → momen nyata WIB (buat alarm pengingat & mulai event kalender). Asumsi jam
-    // 09:00 WIB di tanggal deadline ini udah ada dari awal (CalendarService/NotificationHelper),
+    // 09:00 WIB di tanggal deadline ini udah ada dari awal (DeviceCalendarService/NotificationHelper),
     // di sini cuma disatuin. Persis pola dokumen: LocalDate + LocalTime + ZoneId → ZonedDateTime
     // → Instant. ──
 

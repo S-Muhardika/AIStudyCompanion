@@ -19,9 +19,9 @@ import java.time.Instant
 /**
  * Pengingat notifikasi lokal untuk deadline tugas — murni AlarmManager + BroadcastReceiver,
  * TANPA Firebase/push service, konsisten sama filosofi "self-hosted, tanpa dependensi luar".
- * Ini independen dari CalendarService: jalan walau HP nggak punya app kalender yang aktif.
+ * Ini independen dari DeviceCalendarService: jalan walau HP nggak punya app kalender yang aktif.
  *
- * Asumsi waktu deadline: jam 09:00 WIB di tanggal deadline (sama kayak asumsi CalendarService),
+ * Asumsi waktu deadline: jam 09:00 WIB di tanggal deadline (sama kayak asumsi DeviceCalendarService),
  * karena Task.deadline cuma nyimpen tanggal (yyyy-MM-dd) tanpa jam.
  */
 object NotificationHelper {

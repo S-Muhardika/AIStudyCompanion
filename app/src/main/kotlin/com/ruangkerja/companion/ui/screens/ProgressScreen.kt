@@ -20,20 +20,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ruangkerja.companion.data.db.Task
+import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import kotlinx.coroutines.flow.StateFlow
 
 // ── Layout section ini diadaptasi dari referensi Kotlin/Compose yang dikasih user (dashboard
 // bergaya "bento": cincin lingkaran buat rasio penyelesaian, kartu per-ruang-kerja pakai bar,
 // sudut lebih membulat) — TAPI dikonversi ke token warna gelap kita sendiri, bukan warna terang
 // aslinya. Bagian yang murni fitur baru di referensi (AI Coach/feedback, Focus Timer Pomodoro,
 // shortcut ke Tugas) sengaja NGGAK diikutin, sesuai instruksi "fitur tetap sama".
+// [UBAH, 23 Nov — Kelompok B #8 audit SOLID, ISP pilot] Dulu `fun ProgressScreen(vm: AppViewModel)`
+// — nerima SELURUH AppViewModel (106 fungsi/56 StateFlow) padahal layar ini nyatanya cuma baca 2
+// StateFlow doang (workspaces, tasks), nol panggil fungsi apa pun. Sesuai arahan audit ("ganti jadi
+// 2-4 parameter lambda/state spesifik, MULAI dari layar ber-pemakaian-rendah sebagai pilot
+// sebelum nyapu semua 17 layar" — ProgressScreen salah satu dari 5 kandidat yang disebut eksplisit
+// di laporan), sekarang nerima LANGSUNG 2 StateFlow yang dipakai, bukan `vm` utuh. Nama parameter
+// SENGAJA beda dari nama lokal (`workspacesFlow`/`tasksFlow` vs `workspaces`/`tasks` di baris
+// bawah) — biar nggak ada shadowing parameter-oleh-val-lokal yang sama nama (fungsional aman di
+// Kotlin, tapi bikin bingung baca & belum pernah dipakai pola ini di file lain project ini).
+// Satu-satunya call site (MainActivity.kt, composable("progress")) ikut diubah jadi
+// `ProgressScreen(vm.workspaces, vm.tasks)` — isi/logic badan fungsi di bawah ini NOL berubah
+// selain baris val workspaces/tasks yang sekarang manggil parameter baru, bukan `vm.xxx` lagi.
+// `AppRepository`/`LocalStorage` (poin #9 di audit, "nunggu/bareng poin #8") BELUM disentuh sama
+// sekali ronde ini — itu giliran berikutnya, SENGAJA dipisah biar satu hal per ronde.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProgressScreen(vm: AppViewModel) {
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
+fun ProgressScreen(workspacesFlow: StateFlow<List<Workspace>>, tasksFlow: StateFlow<List<Task>>) {
+    val workspaces by workspacesFlow.collectAsStateWithLifecycle()
+    val tasks by tasksFlow.collectAsStateWithLifecycle()
     val done = tasks.count { it.status == 2 }
     val active = tasks.count { it.status != 2 }
     val completionRatio = if (tasks.isEmpty()) 0f else done.toFloat() / tasks.size
@@ -125,16 +141,24 @@ fun ProgressScreen(vm: AppViewModel) {
  *  yang sama: com.ruangkerja.companion.ui.screens) bisa pakai cincin yang SAMA PERSIS buat kartu
  *  "Progres" di Beranda — biar nggak ada dua implementasi canvas-ring yang kebetulan mirip tapi
  *  diam-diam beda kalau salah satu diubah nanti. */
+// [UBAH, 23 Nov — laporan William: "kartu Progres" di Beranda kerasa kegedean] Parameter
+// size/stroke/fontSize BARU, semuanya DEFAULT ke nilai LAMA (84.dp/8.dp/17.sp) — tab Progres
+// sendiri (pemanggilnya di bawah, baris ~49) manggil CompletionRing(completionRatio) TANPA
+// parameter baru ini, jadi ukurannya di tab Progres NOL BERUBAH. Yang berubah cuma pemanggilan
+// dari ProgresRingRow (BerandaDashboard.kt) yang sekarang ngirim nilai lebih kecil secara
+// eksplisit — lihat catatan di situ. [CATATAN JUJUR] Angka pengecilan di sini TEBAKAN TERBAIK
+// (proporsional, bukan diukur dari device beneran) — kalau masih kurang/kelebihan kecil, tinggal
+// bilang, gampang disetel lagi.
 @Composable
-internal fun CompletionRing(ratio: Float, modifier: Modifier = Modifier) {
+internal fun CompletionRing(ratio: Float, modifier: Modifier = Modifier, size: Dp = 84.dp, stroke: Dp = 8.dp, fontSize: TextUnit = 17.sp) {
     val trackColor = AppBgMuted
-    Box(modifier.size(84.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(84.dp)) {
-            val stroke = 8.dp.toPx()
-            drawArc(color = trackColor, startAngle = -90f, sweepAngle = 360f, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
-            if (ratio > 0f) drawArc(color = Success, startAngle = -90f, sweepAngle = ratio * 360f, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val strokePx = stroke.toPx()
+            drawArc(color = trackColor, startAngle = -90f, sweepAngle = 360f, useCenter = false, style = Stroke(strokePx, cap = StrokeCap.Round))
+            if (ratio > 0f) drawArc(color = Success, startAngle = -90f, sweepAngle = ratio * 360f, useCenter = false, style = Stroke(strokePx, cap = StrokeCap.Round))
         }
-        Text("${(ratio * 100).toInt()}%", color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Black)
+        Text("${(ratio * 100).toInt()}%", color = AppText, fontSize = fontSize, fontWeight = FontWeight.Black)
     }
 }
 

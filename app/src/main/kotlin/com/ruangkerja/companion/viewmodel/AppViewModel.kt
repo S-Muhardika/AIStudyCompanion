@@ -8,7 +8,7 @@ import com.ruangkerja.companion.data.AppRepository
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.data.sync.SyncManager
 import com.ruangkerja.companion.data.sync.SyncMetaStore
-import com.ruangkerja.companion.network.CalendarService
+import com.ruangkerja.companion.network.DeviceCalendarService
 import com.ruangkerja.companion.network.GoogleCalendarService
 import com.ruangkerja.companion.network.AiEngine
 import com.ruangkerja.companion.network.AiException
@@ -118,6 +118,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val syncManager = SyncManager(repo, syncMeta)
     val ai            = AiEngine(app)
     private val prefs = app.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+    // [BARU, 27 Nov — pilot audit SOLID] Controller ekosistem draft; WAJIB di atas semua properti yang
+    // mengambil StateFlow-nya (draftMatch dst) — lihat catatan urutan inisialisasi di CHANGELOG v2.2.63.
+    private val draftSuggestions = DraftSuggestionController(repo, viewModelScope)
 
     // ── Akun & Sinkronisasi (opsional, V2.0.1) ─────────────
     // Login opsional buat sinkronisasi/materi/tugas — jangan gate fitur-fitur itu di belakang
@@ -404,295 +407,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // updateDraft() lama yang sekarang gak kepake lagi dari UI manapun.
     fun upsertDraft(d: Draft) = viewModelScope.launch { repo.upsertDraft(d) }
 
-    // ── [BARU, Fase 1+2] Ekosistem draft — draft yang kata kuncinya cocok sama nama salah satu
-    // workspace disaranin buat dipindahin (lihat util/DraftMatcher.kt). draftMatch null = gak
-    // ada saran ditampilin; non-null = pop-up 4-aksi (Lihat/Pindahkan/Nanti/Abaikan) lagi
-    // ditampilin di WorkspaceListScreen. chapterPicker dipakai kalau workspace tujuan punya
-    // >1 bab. Tiap transisi status (SEEN/SNOOZED/DISMISSED/ACCEPTED) direkam ke DraftSuggestion
-    // (lihat suggestionHistory di atas) buat layar Notification Center — id-nya STABIL
-    // (suggestionId) biar draft yang diedit dikit UPDATE entri lama, bukan bikin baru
-    // (spek "duplicate prevention"). ──
-    private val _draftMatch = MutableStateFlow<Pair<Draft, DraftMatch>?>(null)
-    val draftMatch: StateFlow<Pair<Draft, DraftMatch>?> = _draftMatch
+    // ── Ekosistem draft (saran pindah draft → workspace, pemilih bab, pindah manual, dialog nama bab) ──
+    // [DIPINDAH, 27 Nov — PILOT audit SOLID Kelompok C #10] SELURUH logic-nya sekarang ada di
+    // DraftSuggestionController.kt (dipotong-tempel apa adanya, termasuk semua komentar sejarahnya).
+    // Di sini tinggal delegasi satu-baris dengan nama publik YANG SAMA PERSIS, jadi layar/UI nol berubah.
+    // `draftSuggestions` dideklarasikan di bagian atas kelas (sebelum properti di bawah ini yang
+    // memakainya — urutan inisialisasi Kotlin, lihat CHANGELOG v2.2.63).
+    val draftMatch: StateFlow<Pair<Draft, DraftMatch>?> = draftSuggestions.draftMatch
+    val chapterPicker: StateFlow<Triple<Draft, Workspace, List<Chapter>>?> = draftSuggestions.chapterPicker
+    val manualMoveWorkspacePicker: StateFlow<Draft?> = draftSuggestions.manualMoveWorkspacePicker
+    val newChapterPrompt: StateFlow<NewChapterPrompt?> = draftSuggestions.newChapterPrompt
 
-    private val _chapterPicker = MutableStateFlow<Triple<Draft, Workspace, List<Chapter>>?>(null)
-    val chapterPicker: StateFlow<Triple<Draft, Workspace, List<Chapter>>?> = _chapterPicker
+    fun startManualMove(draft: Draft) = draftSuggestions.startManualMove(draft)
+    fun cancelManualMove() = draftSuggestions.cancelManualMove()
+    fun pickWorkspaceForManualMove(workspace: Workspace) = draftSuggestions.pickWorkspaceForManualMove(workspace)
+    fun confirmNewChapterName(name: String) = draftSuggestions.confirmNewChapterName(name)
+    fun cancelNewChapterPrompt() = draftSuggestions.cancelNewChapterPrompt()
+    suspend fun checkDraftMatch(draft: Draft) = draftSuggestions.checkDraftMatch(draft)
+    fun saveDraftAndCheckMatch(draft: Draft, shouldSave: Boolean, onDone: () -> Unit) = draftSuggestions.saveDraftAndCheckMatch(draft, shouldSave, onDone)
+    fun reopenSuggestion(s: DraftSuggestion) = draftSuggestions.reopenSuggestion(s)
+    fun clearDraftMatchPopup() = draftSuggestions.clearDraftMatchPopup()
+    fun snoozeDraftMatch() = draftSuggestions.snoozeDraftMatch()
+    fun dismissDraftMatch() = draftSuggestions.dismissDraftMatch()
+    fun moveDraftToWorkspace() = draftSuggestions.moveDraftToWorkspace()
+    fun cancelChapterPicker() = draftSuggestions.cancelChapterPicker()
+    fun moveDraftToChapter(chapter: Chapter) = draftSuggestions.moveDraftToChapter(chapter)
+    fun moveDraftToNewChapter() = draftSuggestions.moveDraftToNewChapter()
 
-    // [BARU, 18 Okt — ekosistem draft ronde 3, masukan William: "pemindahan custom... pindahin
-    // sesuka hati"] Pintu masuk MANUAL — beda dari _draftMatch/_chapterPicker di atas yang
-    // SELALU dipicu dari hasil auto-match (DraftMatcher), ini bisa dipicu dari draft APAPUN
-    // kapan aja (tombol "Pindahkan" di drawer — lihat HomeDrawer.kt), mulai dari user milih
-    // SENDIRI Ruang Kerja tujuannya. Begitu dipilih, funnel ke _chapterPicker yang SAMA persis
-    // kayak alur auto-match (reuse penuh — termasuk "Bab Baru" + prompt nama di bawah), gak ada
-    // dialog/logic baru buat tahap pilih-Bab-nya.
-    private val _manualMoveWorkspacePicker = MutableStateFlow<Draft?>(null)
-    val manualMoveWorkspacePicker: StateFlow<Draft?> = _manualMoveWorkspacePicker
+    // [DIPINDAH, 27 Nov] Blok init{} "cek draft dormant + pulihin kartu Lanjutkan" dulu ada DI SINI;
+    // sekarang dipindah ke AKHIR kelas (lihat bagian paling bawah file). Alasan: di Kotlin, init{}
+    // jalan berurutan dengan inisialisasi properti — properti yang dideklarasikan SETELAH init{}
+    // masih NULL kalau coroutine di dalamnya jalan langsung (Dispatchers.Main.immediate + data
+    // sudah siap = tanpa suspend). Itu penyebab crash NPE di resolveLastChapterCard (_lastChapterCard
+    // dideklarasikan jauh di bawah) — lihat CHANGELOG v2.2.63.
 
-    fun startManualMove(draft: Draft) { _manualMoveWorkspacePicker.value = draft }
-    fun cancelManualMove() { _manualMoveWorkspacePicker.value = null }
-
-    fun pickWorkspaceForManualMove(workspace: Workspace) {
-        val draft = _manualMoveWorkspacePicker.value ?: return
-        _manualMoveWorkspacePicker.value = null
-        viewModelScope.launch {
-            val chapters = repo.allChaptersOnce().filter { it.workspaceId == workspace.id }
-            _chapterPicker.value = Triple(draft, workspace, chapters)
-        }
-    }
-
-    // [BARU, 18 Okt — ekosistem draft ronde 3, masukan William: "ditanya... nama buatan sendiri
-    // atau dari sistem"] Dulu moveDraftToWorkspace()/moveDraftToNewChapter() LANGSUNG bikin Bab
-    // baru nama hardcode "Catatan Cepat" tanpa nanya. Sekarang dua-duanya mampir ke sini dulu —
-    // nyodorin nama HEURISTIK (generateChapterName, non-AI — lihat util/ChapterNamer.kt) buat
-    // dikonfirmasi/diedit user lewat dialog (confirmNewChapterName), BUKAN langsung dieksekusi.
-    // (NewChapterPrompt deklarasinya top-level, bukan di sini — lihat atas class ini — soalnya
-    // perlu diakses dari WorkspaceListScreen.kt buat render dialognya, StateFlow publik gak
-    // boleh "bocorin" tipe private.)
-    private val _newChapterPrompt = MutableStateFlow<NewChapterPrompt?>(null)
-    val newChapterPrompt: StateFlow<NewChapterPrompt?> = _newChapterPrompt
-
-    private fun promptNewChapterName(draft: Draft, workspace: Workspace, confidence: MatchConfidence, orderIndex: Int) {
-        _newChapterPrompt.value = NewChapterPrompt(draft, workspace, confidence, orderIndex, generateChapterName(draft))
-    }
-
-    /** User konfirmasi (atau edit) nama Bab baru di dialog — baru di sini Bab-nya BENERAN
-     *  dibikin & draft-nya dipindah. Nama kosong (user ngehapus semuanya) jatuh balik ke saran
-     *  heuristik, bukan dibiarin jadi Bab tanpa nama. */
-    fun confirmNewChapterName(name: String) {
-        val p = _newChapterPrompt.value ?: return
-        _newChapterPrompt.value = null
-        viewModelScope.launch {
-            val chapter = Chapter(workspaceId = p.workspace.id, name = name.trim().ifBlank { p.suggestedName }, orderIndex = p.orderIndex)
-            repo.insertChapter(chapter)
-            finishMoveDraft(p.draft, p.workspace, p.confidence, chapter)
-        }
-    }
-
-    /** Dialog nama Bab ditutup TANPA konfirmasi (back/Batal) — draft tetap draft, gak ada Bab
-     *  yang kebikin, gak ada yang dipindah. */
-    fun cancelNewChapterPrompt() { _newChapterPrompt.value = null }
-
-    // [BARU, 17 Okt — masukan William: pop-up/notifikasi jangan instan] Sekali per app dibuka
-    // (ViewModel baru, bukan tiap balik ke Beranda — ViewModel-nya nempel sepanjang hidup
-    // Activity), nunggu data inti kebaca (repo.isReady()) terus cek draft mana yang udah
-    // "didiemin" cukup lama buat akhirnya ditunjukin — lihat checkDormantMatches() di bawah.
-    init {
-        viewModelScope.launch {
-            repo.isReady().first { it }
-            checkDormantMatches()
-            // [BARU, 16 Nov — kartu "Lanjutkan"/akses-cepat "AI" di Beranda] Pulihin bab terakhir
-            // dibuka dari SharedPreferences pas app baru nyala (lihat resolveLastChapterCard &
-            // catatan "last_chapter_id" di dekat selectChapter()).
-            // [HOTFIX, 17 Nov] try/catch tambahan di titik panggil ini juga (bukan cuma di DALAM
-            // resolveLastChapterCard) — jaga-jaga kalau prefs.getString() sendiri yang bermasalah,
-            // bukan isi fungsinya.
-            try {
-                resolveLastChapterCard(prefs.getString("last_chapter_id", null))
-            } catch (e: Exception) { /* non-fatal, kartu "Lanjutkan" sekadar gak ke-isi */ }
-        }
-    }
-
-    private fun suggestionId(draftId: String, workspaceId: String) = "${draftId}_$workspaceId"
-
-    /** Update-in-place kalau entrinya udah ada (createdAt & field lain yang gak disebut tetep
-     *  kebawa), bikin baru kalau belum. Dipanggil dari semua titik transisi status di bawah. */
-    private suspend fun upsertSuggestionStatus(
-        draft: Draft, workspace: Workspace, confidence: MatchConfidence, status: String,
-        resolvedChapterName: String? = null
-    ) {
-        val id = suggestionId(draft.id, workspace.id)
-        val existing = repo.suggestions().first().firstOrNull { it.id == id }
-        repo.upsertSuggestion(
-            (existing ?: DraftSuggestion(
-                id = id, draftId = draft.id, draftTitleSnapshot = draft.title,
-                draftContentSnapshot = draft.content,
-                workspaceId = workspace.id, workspaceNameSnapshot = workspace.name,
-                confidence = confidence.name, status = status
-            )).copy(
-                draftTitleSnapshot = draft.title, draftContentSnapshot = draft.content,
-                workspaceNameSnapshot = workspace.name,
-                confidence = confidence.name, status = status,
-                resolvedChapterNameSnapshot = resolvedChapterName ?: existing?.resolvedChapterNameSnapshot
-            )
-        )
-    }
-
-    /** Dipanggil abis draft ditutup (commitAndClose di DraftEditorOverlay) — BUKAN tiap
-     *  autosave, biar gak nyeletuk pop-up di tengah user masih ngetik. Skip total kalau
-     *  draft ini lagi di-snooze ("Nanti" — lihat snoozeDraftMatch()). */
-    // [UBAH] Dulu `fun` biasa yang nge-launch coroutine sendiri buat nulis suggestion (fire-
-    // and-forget) — penulisannya bisa aja belum kelar pas draft editor udah kebuka ketutup
-    // dan user langsung buka halaman Notifikasi, jadi kelihatan "delay" padahal cuma balapan
-    // sama coroutine yang belum selesai. Sekarang `suspend fun`, DITUNGGU sampai selesai
-    // nulis sebelum draft editor beneran ketutup — lihat saveDraftAndCheckMatch() di bawah,
-    // dipanggil dari commitAndClose() yang sekarang juga nunggu (lewat rememberCoroutineScope).
-    // [UBAH, 17 Okt — masukan William: "kalau udah ketemu langsung diminta pindah, harusnya
-    // tunggu sampai draft didiemin dulu"] Dulu HIGH confidence langsung munculin pop-up di
-    // sini juga (lihat histori git/CHANGELOG kalau perlu versi lama). Sekarang checkDraftMatch
-    // CUMA nyatet match-nya (status PENDING) — gak peduli HIGH/MEDIUM, dua-duanya DIAM dulu.
-    // Pop-up/notifikasi beneran baru nongol belakangan lewat checkDormantMatches() (dalam-app)
-    // & DraftSuggestionCheckReceiver (notif Android), begitu draft ini "didiemin" >=7 hari
-    // (DRAFT_DORMANT_MS) — lihat komentar di util/DraftMatcher.kt.
-    suspend fun checkDraftMatch(draft: Draft) {
-        if (System.currentTimeMillis() < draft.snoozedMatchUntil) return
-        val match = findMatchingWorkspace(draft, repo.allWorkspacesOnce()) ?: return
-        upsertSuggestionStatus(draft, match.workspace, match.confidence, "PENDING")
-    }
-
-    /** [BARU, 17 Okt — ekosistem draft timing] Dipanggil SEKALI tiap app dibuka (lihat init{}
-     *  di atas kelas ini). Saran yang masih PENDING (match ketemu, tapi belum PERNAH
-     *  ditunjukin ke user) baru dimunculin pop-up-nya begitu draft sumbernya "didiemin"
-     *  (Draft.updatedAt) >=DRAFT_DORMANT_MS DAN gak lagi di-snooze. Cuma SATU yang ditunjukin
-     *  per app-open (pola sama kayak pop-up modal lainnya — satu dalam satu waktu); yang lain
-     *  tetap PENDING, actionable dari Notification Center, nunggu giliran app-open berikutnya.
-     *  Transisi PENDING→SEEN di sini PERSIS sama maknanya kayak transisi HIGH-instan yang lama
-     *  (SEEN = "udah pernah ditunjukin ke user"), cuma sekarang dipicu oleh WAKTU, bukan INSTAN. */
-    private suspend fun checkDormantMatches() {
-        if (_draftMatch.value != null) return
-        val now = System.currentTimeMillis()
-        val drafts = repo.drafts().first()
-        val workspaces = repo.allWorkspacesOnce()
-        val pending = repo.suggestions().first().filter { it.status == "PENDING" }
-        for (s in pending) {
-            val draft = drafts.firstOrNull { it.id == s.draftId } ?: continue
-            if (now - draft.updatedAt < DRAFT_DORMANT_MS) continue
-            if (now < draft.snoozedMatchUntil) continue
-            val ws = workspaces.firstOrNull { it.id == s.workspaceId } ?: continue
-            val confidence = if (s.confidence == "HIGH") MatchConfidence.HIGH else MatchConfidence.MEDIUM
-            _draftMatch.value = draft to DraftMatch(ws, confidence)
-            upsertSuggestionStatus(draft, ws, confidence, "SEEN")
-            break
-        }
-    }
-
-    /** Dipanggil dari commitAndClose() — nyimpen draft (kalau isinya beneran berubah) DAN
-     *  ngecek kecocokannya, baru manggil [onDone] (biasanya onDismiss() si Composable) SETELAH
-     *  keduanya kelar. Ini mastiin saran yang muncul (kalau ada) udah bener-bener kesimpen di
-     *  penyimpanan & langsung kebaca di Notification Center begitu user balik ke Beranda.
-     *  [FIX regresi] Sengaja pakai viewModelScope di sini, BUKAN rememberCoroutineScope() milik
-     *  DraftEditorOverlay — scope Composable itu ke-cancel begitu Dialog-nya di-dismiss sistem
-     *  (misal back button Android), yang bisa kejadian SEBELUM coroutine-nya sempat kelar,
-     *  motong checkDraftMatch di tengah jalan (persis balik ke bug "trigger kadang ilang" yang
-     *  udah pernah difix). viewModelScope umurnya ikut ViewModel, bukan ikut hidup-matinya
-     *  Dialog, jadi nggak keputus walau dialog-nya udah keburu ilang dari layar. */
-    fun saveDraftAndCheckMatch(draft: Draft, shouldSave: Boolean, onDone: () -> Unit) {
-        viewModelScope.launch {
-            if (shouldSave) repo.upsertDraft(draft.copy(updatedAt = System.currentTimeMillis()))
-            checkDraftMatch(draft)
-            onDone()
-        }
-    }
-
-    /** Notification Center — tap riwayat yang statusnya masih bisa ditindaklanjuti
-     *  (SEEN/SNOOZED) buat munculin lagi pop-up 4-aksi yang sama. Kalau draft atau workspace
-     *  aslinya udah kehapus, diam-diam gak ngapa-ngapain — histori tetap kebaca apa adanya,
-     *  cuma gak bisa ditindaklanjuti lagi. */
-    fun reopenSuggestion(s: DraftSuggestion) {
-        if (s.status != "SEEN" && s.status != "SNOOZED" && s.status != "PENDING") return
-        viewModelScope.launch {
-            val draft = repo.drafts().first().firstOrNull { it.id == s.draftId } ?: return@launch
-            val ws = repo.allWorkspacesOnce().firstOrNull { it.id == s.workspaceId } ?: return@launch
-            val confidence = if (s.confidence == "HIGH") MatchConfidence.HIGH else MatchConfidence.MEDIUM
-            _draftMatch.value = draft to DraftMatch(ws, confidence)
-        }
-    }
-
-    /** "Lihat" — cuma nutup pop-up-nya, BUKAN nge-dismiss/snooze apapun: kalau draft-nya
-     *  ditutup lagi tanpa diedit, commitAndClose skip cek (isinya sama persis kayak
-     *  terakhir disimpan) jadi saran yang sama gak nongol ulang — tapi kalau diedit ke arah
-     *  yang beda, tetep bisa disaranin lagi. UI yang manggil ini JUGA yang buka draft-nya. */
-    fun clearDraftMatchPopup() { _draftMatch.value = null }
-
-    /** "Nanti" (snooze) — BEDA dari Abaikan: ini nunda SEMUA saran buat draft ini (bukan cuma
-     *  pasangan sama workspace ini) selama beberapa jam, karena user lagi gak mau mikirin
-     *  soal ini dulu — bukan berarti sarannya salah (lihat Draft.snoozedMatchUntil). */
-    fun snoozeDraftMatch() {
-        val (draft, match) = _draftMatch.value ?: return
-        _draftMatch.value = null
-        val sixHours = 6 * 60 * 60 * 1000L
-        viewModelScope.launch {
-            repo.upsertDraft(draft.copy(snoozedMatchUntil = System.currentTimeMillis() + sixHours))
-            upsertSuggestionStatus(draft, match.workspace, match.confidence, "SNOOZED")
-        }
-    }
-
-    /** "Abaikan" — catet id workspace-nya di draft biar saran ke PASANGAN draft+workspace
-     *  ini spesifik gak nongol lagi (draft cocok ke workspace LAIN tetap bisa disaranin).
-     *  [FIX, 16 Okt — temuan audit notifikasi #2] Dulu `dismissedMatchWorkspaceId = ...` (field
-     *  tunggal) — NIMPA dismissal sebelumnya kalau draft ini pernah di-"Abaikan" ke workspace lain
-     *  duluan. Sekarang nambah ke Set (dismissedMatchWorkspaceIds), jadi semua yang pernah
-     *  di-"Abaikan" tetap diinget, bukan cuma yang paling baru. */
-    fun dismissDraftMatch() {
-        val (draft, match) = _draftMatch.value ?: return
-        _draftMatch.value = null
-        viewModelScope.launch {
-            repo.upsertDraft(draft.copy(dismissedMatchWorkspaceIds = draft.dismissedMatchWorkspaceIds + match.workspace.id))
-            upsertSuggestionStatus(draft, match.workspace, match.confidence, "DISMISSED")
-        }
-    }
-
-    /** "Pindahkan" — kalau workspace tujuan cuma punya 1 bab, langsung pindah ke situ. Kalau
-     *  punya >1 bab, munculin chapterPicker dulu biar user milih bab yang relevan, bukan asal
-     *  dump ke satu bab generik padahal ada bab lain yang lebih pas. Kalau workspace-nya masih
-     *  KOSONG sama sekali (0 bab) — [UBAH, 18 Okt, lihat promptNewChapterName()] dulu LANGSUNG
-     *  bikin Bab "Catatan Cepat" hardcode, sekarang mampir nanya nama dulu. */
-    fun moveDraftToWorkspace() {
-        val (draft, match) = _draftMatch.value ?: return
-        _draftMatch.value = null
-        viewModelScope.launch {
-            val siblingChapters = repo.allChaptersOnce().filter { it.workspaceId == match.workspace.id }
-            if (siblingChapters.size > 1) {
-                _chapterPicker.value = Triple(draft, match.workspace, siblingChapters)
-            } else {
-                val chapter = siblingChapters.firstOrNull()
-                if (chapter != null) {
-                    finishMoveDraft(draft, match.workspace, match.confidence, chapter)
-                } else {
-                    promptNewChapterName(draft, match.workspace, match.confidence, 0)
-                }
-            }
-        }
-    }
-
-    /** Chapter picker ditutup TANPA milih bab (back/tap luar) — draft tetep draft, gak jadi dipindah. */
-    fun cancelChapterPicker() { _chapterPicker.value = null }
-
-    // [DIGABUNG, audit duplikasi 2 Okt] Dulu ekspresi ini disalin di moveDraftToChapter & moveDraftToNewChapter.
-    private suspend fun suggestionConfidence(draftId: String, workspaceId: String): MatchConfidence =
-        repo.suggestions().first().firstOrNull { it.id == suggestionId(draftId, workspaceId) }
-            ?.let { if (it.confidence == "HIGH") MatchConfidence.HIGH else MatchConfidence.MEDIUM } ?: MatchConfidence.MEDIUM
-
-    /** User milih bab spesifik di chapterPicker. */
-    fun moveDraftToChapter(chapter: Chapter) {
-        val (draft, ws, _) = _chapterPicker.value ?: return
-        _chapterPicker.value = null
-        viewModelScope.launch {
-            val confidence = suggestionConfidence(draft.id, ws.id)
-            finishMoveDraft(draft, ws, confidence, chapter)
-        }
-    }
-
-    /** User milih "Bab baru" di chapterPicker — workspace-nya udah punya bab lain (atau user
-     *  masuk sini lewat pindah manual, lihat pickWorkspaceForManualMove), tapi mau taruh draft
-     *  ini di bab baru daripada nyampur ke bab yang udah ada. [UBAH, 18 Okt] Dulu LANGSUNG bikin
-     *  Bab "Catatan Cepat" hardcode di sini, sekarang mampir nanya nama dulu lewat
-     *  promptNewChapterName() — Bab-nya baru BENERAN dibikin pas user konfirmasi. */
-    fun moveDraftToNewChapter() {
-        val (draft, ws, existing) = _chapterPicker.value ?: return
-        _chapterPicker.value = null
-        viewModelScope.launch {
-            val confidence = suggestionConfidence(draft.id, ws.id)
-            promptNewChapterName(draft, ws, confidence, existing.size)
-        }
-    }
-
-    /** Draft jadi Material baru di bawah [chapter], draft ASLINYA dihapus (pindah, bukan
-     *  disalin/digandakan), suggestion-nya direkam ACCEPTED + nama bab tujuan buat histori. */
-    private suspend fun finishMoveDraft(draft: Draft, workspace: Workspace, confidence: MatchConfidence, chapter: Chapter) {
-        repo.insertMaterial(Material(chapterId = chapter.id, title = draft.title, content = draft.content))
-        repo.deleteDraft(draft.id)
-        upsertSuggestionStatus(draft, workspace, confidence, "ACCEPTED", resolvedChapterName = chapter.name)
-    }
     fun deleteWorkspace(id: String) = viewModelScope.launch { repo.deleteWorkspace(id) }
     /** `insertWorkspace` di LocalStorage sifatnya upsert (replace by id), jadi update generik
      *  (ubah nama/warna) cukup lewat ini — nggak perlu method updateWorkspace terpisah. */
@@ -701,7 +449,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun duplicateWorkspace(ws: Workspace) = viewModelScope.launch {
         val newWsId = java.util.UUID.randomUUID().toString()
-        repo.insertWorkspace(ws.copy(id = newWsId, name = "${ws.name} (Salinan)", pinned = false, createdAt = System.currentTimeMillis()))
+        repo.insertWorkspace(ws.copy(id = newWsId, name = "${ws.name} (Salinan)", pinned = false, favorited = false, createdAt = System.currentTimeMillis()))
         val srcChapters = repo.allChaptersOnce().filter { it.workspaceId == ws.id }.sortedBy { it.orderIndex }
         srcChapters.forEachIndexed { idx, ch -> copyChapterDeep(ch, newWsId, idx, renameSuffix = false) }
     }
@@ -805,11 +553,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val copy = src.copy(
             id = newId, workspaceId = targetWsId, orderIndex = targetOrderIndex,
             name = if (renameSuffix) "${src.name} (Salinan)" else src.name,
+            favorited = false, // [27 Nov] salinan bukan favorit
             createdAt = System.currentTimeMillis()
         )
         repo.insertChapter(copy)
         repo.materialsOnce(src.id).forEach { m ->
-            repo.insertMaterial(m.copy(id = java.util.UUID.randomUUID().toString(), chapterId = newId, createdAt = System.currentTimeMillis()))
+            repo.insertMaterial(m.copy(id = java.util.UUID.randomUUID().toString(), chapterId = newId, favorited = false, createdAt = System.currentTimeMillis()))
         }
         val cards = repo.flashcards(src.id)
         if (cards.isNotEmpty()) repo.saveFlashcards(newId, cards.map { it.copy(id = java.util.UUID.randomUUID().toString()) })
@@ -943,8 +692,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         addMaterial(chId, cleaned)
     }
     fun updateMaterial(id: String, chId: String, content: String, createdAt: Long, title: String = "") = viewModelScope.launch {
-        val pinned = repo.materialsOnce(chId).find { it.id == id }?.pinned ?: false
-        repo.updateMaterial(Material(id = id, chapterId = chId, title = title, content = content, pinned = pinned, createdAt = createdAt))
+        val existing = repo.materialsOnce(chId).find { it.id == id }
+        val pinned = existing?.pinned ?: false
+        // [FIX, 27 Nov] favorited dibawa juga — Material dibuat dari nol di sini, tanpa ini materi
+        // favorit kehilangan tandanya tiap diedit.
+        repo.updateMaterial(Material(id = id, chapterId = chId, title = title, content = content, pinned = pinned, favorited = existing?.favorited ?: false, createdAt = createdAt))
         reindexMaterial(id, chId, content)
     }
 
@@ -1420,18 +1172,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val taskError: StateFlow<String?> = _taskError
     fun clearTaskError() { _taskError.value = null }
 
-    // ═══ HUBUNGAN CalendarService / GoogleCalendarService / NotificationHelper (audit item 3,
+    // ═══ HUBUNGAN DeviceCalendarService / GoogleCalendarService / NotificationHelper (audit item 3,
     // 28 Sep — ditulis biar keputusan ini eksplisit, bukan cuma kesimpulan diam-diam dari kode
     // yang kebetulan begini) ═══
     // Tiga hal ini SENGAJA independen satu sama lain, bukan kebetulan/belum sempat disatuin:
-    // - CalendarService (on-device) & GoogleCalendarService (akun Google) = buat VISIBILITAS —
+    // - DeviceCalendarService (on-device) & GoogleCalendarService (akun Google) = buat VISIBILITAS —
     //   biar tugas keliatan di app Kalender HP/Google Calendar user, di antara jadwal lain
     //   mereka. Reminder BAWAAN dua-duanya (CalendarContract.Reminders / reminders.overrides)
     //   ini best-effort: yang beneran nampilin notifnya itu app Kalender/OS (on-device) atau
     //   infra Google (akun Google) — BUKAN kode RKR. RKR nulis permintaannya, tapi nggak bisa
     //   jamin kapan/apakah itu beneran muncul (bisa ketunda kebijakan baterai OEM, dll — laporan
     //   William soal "pengingat kalender nggak muncul" ini asalnya dari sini, bukan bug nulis
-    //   data). GoogleCalendarService relatif LEBIH bisa diandalkan (infra Google), CalendarService
+    //   data). GoogleCalendarService relatif LEBIH bisa diandalkan (infra Google), DeviceCalendarService
     //   PALING nggak pasti (tergantung app Kalender & pengaturan baterai HP masing-masing).
     // - NotificationHelper = satu-satunya yang RKR BENERAN bisa jamin: AlarmManager dijadwalin
     //   & dieksekusi oleh kode RKR sendiri, independen total dari ada/nggaknya sinkron kalender.
@@ -1443,8 +1195,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     //
     // Login = PREFERENSI pakai Google Calendar kalau bisa, BUKAN komitmen mutlak — kalau
     // googleAccessToken gagal didapat (offline dll, lihat ensureGoogleCalendarAccess di
-    // TaskScreen.kt), jalur turun ke CalendarService on-device, SAMA kayak user yang logout.
-    // CalendarService TIDAK boleh dihapus selama masih ada kemungkinan ini (fitur offline
+    // TaskScreen.kt), jalur turun ke DeviceCalendarService on-device, SAMA kayak user yang logout.
+    // DeviceCalendarService TIDAK boleh dihapus selama masih ada kemungkinan ini (fitur offline
     // bergantung penuh ke sana).
     // [FIX] wsId dulu gak ada di parameter sama sekali — Task.workspaceId jadi SELALU null,
     // padahal buildWorkspaceExportFile()/buildWorkspaceReportPdf() sudah nge-filter tugas
@@ -1467,12 +1219,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // [BARU] googleAccessToken cuma keisi kalau user login DAN udah authorize scope
                 // Calendar (lihat TaskScreen.kt: ensureGoogleCalendarAccess) — kalau nggak login,
-                // tetap jalan kayak sebelumnya lewat CalendarService (kalender on-device).
+                // tetap jalan kayak sebelumnya lewat DeviceCalendarService (kalender on-device).
                 if (googleAccessToken != null) {
                     val eventId = GoogleCalendarService.addTask(googleAccessToken, title, desc, deadline)
                     task = task.copy(googleCalendarEventId = eventId)
                 } else {
-                    val eventId = CalendarService.addTask(app, title, desc, deadline)
+                    val eventId = DeviceCalendarService.addTask(app, title, desc, deadline)
                     task = task.copy(calendarEventId = eventId)
                 }
             } catch (e: Exception) {
@@ -1506,7 +1258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     try { GoogleCalendarService.deleteTask(googleAccessToken, t.googleCalendarEventId) } catch (_: Exception) {}
                 }
             } else if (t.calendarEventId != null) {
-                try { CalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
+                try { DeviceCalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
             }
         }
         repo.deleteTask(id)
@@ -1522,7 +1274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     try { GoogleCalendarService.deleteTask(googleAccessToken, t.googleCalendarEventId) } catch (_: Exception) {}
                 }
             } else if (t.calendarEventId != null) {
-                try { CalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
+                try { DeviceCalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
             }
             repo.updateTask(t.copy(calendarEventId = null, googleCalendarEventId = null))
         } else {
@@ -1532,7 +1284,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val eventId = GoogleCalendarService.addTask(googleAccessToken, t.title, t.description, t.deadline)
                     repo.updateTask(t.copy(googleCalendarEventId = eventId))
                 } else {
-                    val eventId = CalendarService.addTask(app, t.title, t.description, t.deadline)
+                    val eventId = DeviceCalendarService.addTask(app, t.title, t.description, t.deadline)
                     repo.updateTask(t.copy(calendarEventId = eventId))
                 }
             } catch (e: Exception) { _taskError.value = "Gagal sinkron ke kalender: ${e.message}" }
@@ -1616,4 +1368,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavoriteMaterial(m: Material) = viewModelScope.launch { repo.updateMaterial(m.copy(favorited = !m.favorited)) }
     fun toggleFavoriteTask(t: Task) = viewModelScope.launch { repo.updateTask(t.copy(favorited = !t.favorited)) }
     fun toggleFavoriteDraft(d: Draft) = viewModelScope.launch { repo.updateDraft(d.copy(favorited = !d.favorited)) }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════
+    // [DIPINDAH KE SINI, 27 Nov — FIX force-close saat startup] SENGAJA init{} DI PALING BAWAH
+    // KELAS: semua properti (termasuk _lastChapterCard, _draftMatch, dst) sudah terinisialisasi
+    // sebelum blok ini jalan. JANGAN taruh deklarasi properti baru di bawah blok ini, dan jangan
+    // pindahkan init{} ini ke atas lagi.
+    // ═════════════════════════════════════════════════════════════════════════════════════════
+    // [BARU, 17 Okt — masukan William: pop-up/notifikasi jangan instan] Sekali per app dibuka
+    // (ViewModel baru, bukan tiap balik ke Beranda — ViewModel-nya nempel sepanjang hidup
+    // Activity), nunggu data inti kebaca (repo.isReady()) terus cek draft mana yang udah
+    // "didiemin" cukup lama buat akhirnya ditunjukin — lihat checkDormantMatches() di bawah.
+    init {
+        viewModelScope.launch {
+            repo.isReady().first { it }
+            // [BARU, 16 Nov — kartu "Lanjutkan"/akses-cepat "AI" di Beranda] Pulihin bab terakhir
+            // dibuka dari SharedPreferences pas app baru nyala (lihat resolveLastChapterCard &
+            // catatan "last_chapter_id" di dekat selectChapter()).
+            // [HOTFIX, 17 Nov] try/catch tambahan di titik panggil ini juga (bukan cuma di DALAM
+            // resolveLastChapterCard) — jaga-jaga kalau prefs.getString() sendiri yang bermasalah,
+            // bukan isi fungsinya.
+            // [DIPINDAH, 27 Nov] Sekarang dijalankan DULUAN, sebelum urusan draft di bawah: dua
+            // langkah draft itu nunggu heavyJob (awaitFullyReady) dan kartu "Lanjutkan" cuma butuh
+            // data inti, jadi gak perlu ikut nunggu.
+            try {
+                resolveLastChapterCard(prefs.getString("last_chapter_id", null))
+            } catch (e: Exception) { /* non-fatal, kartu "Lanjutkan" sekadar gak ke-isi */ }
+            // [BARU, 27 Nov — isu "draft lama tidak terdeteksi"] Pindai draft yang belum pernah
+            // diproses DULU (bikin entri PENDING), baru checkDormantMatches() yang memutuskan
+            // mana yang sudah cukup lama didiemin buat dimunculin. try/catch: kegagalan di sini
+            // (mis. file suggestions.json bermasalah) gak boleh bikin crash di viewModelScope.
+            try {
+                draftSuggestions.scanLegacyDrafts()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { /* non-fatal, draft lama sekadar belum dipindai kali ini */ }
+            try {
+                draftSuggestions.checkDormantMatches()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { /* non-fatal */ }
+        }
+    }
 }

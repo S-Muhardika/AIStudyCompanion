@@ -158,6 +158,13 @@ fun RemoteTask.toLocal(): Task = Task(
 data class RemoteDraft(
     val id: String,
     @SerialName("user_id") val userId: String,
+    // [FIX, 27 Nov — judul draft hilang tiap sinkron] Dulu field ini TIDAK ADA (dan kolom `title`
+    // juga gak ada di tabel `drafts`), jadi judul gak pernah dikirim & toLocal() selalu bikin
+    // Draft berjudul kosong — lalu pullDrafts menimpa draft lokal dengan versi itu. Kolom server
+    // `title text not null default ''` dibikin lewat supabase/migrations/20261127_drafts_title.sql
+    // (WAJIB dijalankan SEBELUM app v2.2.65 dipakai). Kolom NOT NULL => SENGAJA tanpa default Kotlin
+    // (lihat catatan ⚠️ di atas file ini).
+    val title: String,
     val content: String,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long,
@@ -165,10 +172,13 @@ data class RemoteDraft(
 )
 
 fun Draft.toRemote(userId: String): RemoteDraft = RemoteDraft(
-    id = id, userId = userId, content = content, createdAt = createdAt, updatedAt = updatedAt
+    id = id, userId = userId, title = title, content = content, createdAt = createdAt, updatedAt = updatedAt
 )
 
-fun RemoteDraft.toLocal(): Draft = Draft(id = id, content = content, createdAt = createdAt, updatedAt = updatedAt)
+// Field lokal-saja (dismissedMatchWorkspaceId(s), snoozedMatchUntil, favorited) SENGAJA tidak ada
+// di sini — di-merge dari draft lokal di AppRepository.applyRemoteUpsertDraft(), bukan dibikin
+// default di mapper ini (mapper tetap "polos", pola sama kayak RemoteTask.toLocal).
+fun RemoteDraft.toLocal(): Draft = Draft(id = id, title = title, content = content, createdAt = createdAt, updatedAt = updatedAt)
 
 // Bukan turunan Workspace/Chapter/dkk — ini mewakili SATU BARIS flashcard_sets utuh
 // (chapter_id + seluruh isi kartunya), bukan satu FlashcardData tunggal. Lihat catatan

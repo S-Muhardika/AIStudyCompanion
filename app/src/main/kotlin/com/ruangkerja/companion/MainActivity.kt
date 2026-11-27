@@ -40,6 +40,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // [BARU, 26 Nov — app v2.2.60 nyangkut di splash lalu ditendang keluar, logcat tidak ada]
+        // Pencatat diagnostik startup (util/StartupDiagnostics.kt): kalau crash/macet, tulis file
+        // `rkr-diagnostik-*.txt` di folder Unduh. Buang 3 baris StartupDiagnostics di file ini kalau tak perlu lagi.
+        com.ruangkerja.companion.util.StartupDiagnostics.install(this)
+        // [DIKEMBALIKAN, 27 Nov] Dugaan "state tersimpan" (v2.2.62) SALAH — penyebab asli crash startup
+        // ketemu lewat rkr-diagnostik-*.txt (init-order AppViewModel), jadi pemulihan state normal dikembalikan.
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // [BARU, Fase 3 ekosistem draft] Notifikasi saran draft (NotificationHelper.
@@ -49,6 +55,7 @@ class MainActivity : ComponentActivity() {
             com.ruangkerja.companion.notification.NotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false
         ) ?: false
         setContent {
+            LaunchedEffect(Unit) { com.ruangkerja.companion.util.StartupDiagnostics.markFirstComposition() }
             val vm: AppViewModel = viewModel()
             val themeMode by vm.themeMode.collectAsStateWithLifecycle()
             val accent by vm.accent.collectAsStateWithLifecycle()
@@ -71,8 +78,8 @@ private data class NavTab(val route: String, val label: String, val icon: ImageV
 //     TIDAK ADA lagi tombol/kartu yang nuju ke sana secara eksplisit — rute & TaskScreen.kt/
 //     ProgressScreen.kt sendiri TIDAK disentuh sama sekali, cuma jadi "tidak lagi ada pintu
 //     masuk dari UI" buat sementara. Lihat CHANGELOG soal ini.
-// "activity"/"schedule" BARU: Aktivitas sekarang placeholder kosong (AktivitasScreen.kt, lihat
-// permintaan William "bisa bikin jadi halaman kosong aja dulu"), Jadwal adalah layar Kalender/
+// "activity"/"schedule" BARU: Aktivitas = linimasa 7 hari terakhir (AktivitasScreen.kt; dulu
+// placeholder kosong sampai 26 Nov), Jadwal adalah layar Kalender/
 // Jadwal PENUH (JadwalScreen.kt) — bukan cuma "Jadwal Hari Ini" yang di Beranda.
 private val TABS = listOf(
     NavTab("home",     "Beranda",   Icons.Default.Home),
@@ -161,6 +168,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                 onNewDraft = { drawerScope.launch { drawerState.close(); vm.setShowCreateDraft(true) } },
                 onDeleteDraft = { d -> vm.deleteDraft(d.id) },
                 onMoveDraft = { d -> drawerScope.launch { drawerState.close(); vm.startManualMove(d) } },
+                onToggleFavoriteDraft = { d -> vm.toggleFavoriteDraft(d) },
                 onSettings = { drawerScope.launch { drawerState.close(); nav.navigate("settings") } },
                 onNotifications = { drawerScope.launch { drawerState.close(); nav.navigate("notifications") } }
             )
@@ -181,12 +189,30 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             if (isHome) {
                 // [UBAH, 18 Nov — permintaan William: "buat jadi sedikit lebih kecil"] Tinggi
                 // default Material3 NavigationBar (80dp) dipangkas ke 64dp, ikon 24dp (bawaan)
-                // ke 20dp, label 12sp (bawaan Typography.labelMedium) ke 11sp. Murni penyusutan
-                // ukuran visual — warna/indicator/perilaku klik TIDAK diubah sama sekali.
-                // [BELUM DIUJI SECARA VISUAL] saya tidak punya cara render Compose di sandbox ini
-                // buat mastiin label 3-tab baru tidak terpotong di tinggi 64dp; kalau kepotong/
-                // kegencet di device William, nilai 64.dp ini tinggal dinaikkan lagi.
-                NavigationBar(containerColor = AppBgCard, tonalElevation = 0.dp, modifier = Modifier.height(64.dp)) {
+                // ke 20dp, label 12sp (bawaan Typography.labelMedium) ke 11sp.
+                // [FIX, 19 Nov — laporan William: "Layar utama nutupin bottom menu beranda"] Akar
+                // masalahnya persis di Modifier.height(64.dp) yang tadi ditempel di baris ini.
+                // NavigationBar bawaan Material3 nge-reserve ruang buat system navigation/gesture
+                // bar lewat windowInsetsPadding() DI DALAM Row-nya sendiri (sebelum ikon+label),
+                // jadi tinggi TOTAL yang dia butuhin sebenarnya = tinggi konten (ikon+label,
+                // minimal 80dp hardcoded di Material3, gak ada parameter publik buat override)
+                // DITAMBAH tinggi inset system bar (beda-beda per device/mode navigasi — bisa
+                // lebih dari 64dp sendirian di navigasi 3-tombol). Modifier.height(64.dp) di
+                // Surface terluar numpuk konten+inset itu jadi dipaksa muat di SATU angka tetap
+                // 64dp — di device yang insetnya aja sudah >64dp, ruang yang kesisa buat ikon+
+                // label abis kesedot inset, sementara Scaffold (induk, lihat RuangKerjaApp) sudah
+                // kadung ngukur "tinggi NavigationBar" = 64dp itu buat nentuin padding bawah
+                // NavHost — makanya kebaca sebagai konten Beranda "nutupin" bottom bar. Diperbaiki
+                // dengan BUANG Modifier.height(64.dp)-nya, balik ke tinggi otomatis Material3
+                // (history proyek ini NOL laporan serupa sebelum perubahan 18 Nov nambahin baris
+                // itu) — ikon 20dp & label 11sp di bawah TETAP DIBIARIN, dua itu bukan sumber
+                // masalahnya (murni ukuran konten, gak ganggu perhitungan inset). Konsekuensinya
+                // bar balik SEDIKIT lebih tinggi dari target 64dp semula (~80dp+inset, Material3
+                // gak punya cara resmi buat nge-kecilin di bawah itu tanpa bikin bottom-bar custom
+                // dari nol) — tapi aman, gak ketimpa lagi. Kalau William masih mau lebih kecil
+                // dari ini, perlu ronde terpisah bikin bottom bar sendiri (bukan NavigationBar
+                // bawaan Material3 lagi).
+                NavigationBar(containerColor = AppBgCard, tonalElevation = 0.dp) {
                     TABS.forEach { tab ->
                         NavigationBarItem(
                             selected = currentRoute == tab.route,
@@ -212,8 +238,40 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             }
         }
     ) { padding ->
+        // [FIX, 26 Nov — laporan William (3x, sejak 23 Nov): "ruang hitam" di antara konten
+        // Beranda/Jadwal dan bottom nav, "nggak pas sama menu bottom"] AKAR MASALAH (dikonfirmasi
+        // dokumentasi resmi Android, developer.android.com/develop/ui/compose/system/material-insets:
+        // "Scaffold does not apply the insets to content" + contoh `Modifier.consumeWindowInsets(
+        // innerPadding)` "as scaffold doesn't do it by default"): tiap layar tab (Beranda =
+        // WorkspaceListScreen, Aktivitas, Jadwal) punya Scaffold SENDIRI TANPA bottomBar dan tanpa
+        // contentWindowInsets khusus → default-nya systemBars, jadi padding bawah kontennya =
+        // tinggi inset navigation bar sistem. Padahal Scaffold LUAR (ini) SUDAH nyisihin tempat
+        // buat NavigationBar (+ inset-nya sendiri) lewat `padding` di bawah, dan padding itu TIDAK
+        // ditandai "sudah dikonsumsi" ke anak-anaknya. Hasilnya inset bar-sistem kehitung DUA KALI
+        // di rute tab: satu di NavigationBar, satu lagi di Scaffold dalam → muncul strip kosong
+        // setinggi inset itu tepat di atas bottom nav (warna AppBg, kelihatan "hitam" di samping
+        // bar yang lebih terang), dan FAB ikut terangkat sebesar itu juga. Ini SEBABNYA dua
+        // percobaan sebelumnya (padding bawah 96→76dp di v2.2.56, FAB inline di v2.2.58) NOL
+        // efek — itu ngubah isi konten, sementara strip-nya bukan dari isi konten. Fix:
+        // consumeWindowInsets(padding) — padding yang sudah dipakai NavigationBar ditandai
+        // "terkonsumsi", jadi Scaffold di dalam gak nambah inset yang sama lagi. Di rute NON-tab
+        // (tanpa NavigationBar) padding bawah = 0 → nol dikonsumsi → perilaku persis seperti
+        // sebelumnya. Overlay Dialog (DraftEditorOverlay, SearchOverlay, AppDialog) jendelanya
+        // terpisah dengan inset sendiri, jadi gak kena perubahan ini.
+        // [BARU, 26 Nov] Tujuan baru "Todo List" (Akses Cepat Beranda + item Favorit): buka tab
+        // Jadwal langsung di chip "Tugas". Pakai skema navigasi-tab yang sama persis kayak
+        // NavigationBarItem (launchSingleTop + popUpTo(home){saveState} + restoreState), lihat
+        // catatan FIX 25 Nov di bawah. JadwalLaunchRequest dibaca & di-reset oleh JadwalScreen.
+        val openTasksInJadwal: () -> Unit = {
+            JadwalLaunchRequest.openTasksTab = true
+            nav.navigate("schedule") {
+                launchSingleTop = true
+                popUpTo("home") { saveState = true }
+                restoreState = true
+            }
+        }
         NavHost(
-            navController = nav, startDestination = "home", modifier = Modifier.padding(padding).background(AppBg),
+            navController = nav, startDestination = "home", modifier = Modifier.padding(padding).consumeWindowInsets(padding).background(AppBg),
             // Pindah antar tab bawah (Beranda/Tugas/Progres) dibikin fade tipis & cepat —
             // nggak butuh animasi geser penuh kayak buka halaman detail, dan lebih ringan
             // buat dirender di HP yang speknya pas-pasan. Navigasi "masuk lebih dalam" (buka
@@ -248,8 +306,28 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                     // ada (lepas dari bottom-nav, tapi rute & TaskScreen.kt tetap hidup, lihat
                     // catatan TABS di atas). "Kalender" → rute "schedule" BARU (JadwalScreen.kt).
                     // "Favorit" → rute "favorit" BARU (FavoritScreen.kt).
-                    onOpenTasks = { nav.navigate("tasks") },
-                    onOpenSchedule = { nav.navigate("schedule") },
+                    onOpenTasks = openTasksInJadwal,
+                    // [FIX, 25 Nov — laporan William: abis buka Jadwal dari kartu "Kalender" di
+                    // Akses Cepat, nge-tap "Beranda"/tab lain di bottom nav nggak ngefek] AKAR
+                    // MASALAH: "schedule" itu salah satu dari 3 rute TAB (lihat TABS di atas) —
+                    // satu-satunya cara aman pindah ANTAR rute tab di Navigation Compose adalah
+                    // SELALU pakai kombinasi launchSingleTop+popUpTo(start){saveState}+
+                    // restoreState (ini dipakai NavigationBarItem di bawah, PERSIS rekomendasi
+                    // resmi Android: developer.android.com/guide/navigation/navigation-ui —
+                    // "Navigating to each destination" buat BottomNavigationView/NavigationBar).
+                    // Kartu "Kalender" ini SATU-SATUNYA jalur lain yang juga nuju rute tab, tapi
+                    // panggilannya cuma `nav.navigate("schedule")` POLOS — push instance "schedule"
+                    // BARU ke back stack TANPA lewat skema popUpTo/singleTop yang sama, bikin back
+                    // stack berisi 2 "jalur" ke tab yang nggak konsisten satu sama lain. Disamain
+                    // di sini biar PERSIS kayak nge-tap tab "Jadwal" sendiri — back stack jadi
+                    // konsisten lagi kayak cuma ada SATU cara masuk ke tiap rute tab.
+                    onOpenSchedule = {
+                        nav.navigate("schedule") {
+                            launchSingleTop = true
+                            popUpTo("home") { saveState = true }
+                            restoreState = true
+                        }
+                    },
                     onOpenFavorit = { nav.navigate("favorit") }
                 )
             }
@@ -270,12 +348,27 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             composable("editor") {
                 NotebookEditorScreen(vm = vm, onBack = { nav.popBackStack() })
             }
-            composable("tasks")    { TaskScreen(vm) }
-            composable("progress") { ProgressScreen(vm) }
+            // [DIHAPUS, 26 Nov — permintaan William: semua logic halaman Tugas pindah ke Jadwal]
+            // composable("tasks") { TaskScreen(vm) } — TaskScreen.kt dikosongkan, lihat catatan
+            // di JadwalScreen.kt & CHANGELOG. Pintu masuk lamanya (Akses Cepat "Todo List", item
+            // Favorit) sekarang lewat `openTasksInJadwal` di atas.
+            // [UBAH, 23 Nov — Kelompok B #8 audit SOLID, ISP pilot] ProgressScreen sekarang nerima
+            // 2 StateFlow spesifik (vm.workspaces, vm.tasks), bukan `vm` utuh — lihat catatan
+            // panjang di definisi fungsinya (ProgressScreen.kt). Rute & TaskScreen di atasnya TIDAK
+            // ikut berubah (belum giliran, masih nerima `vm` utuh seperti biasa).
+            composable("progress") { ProgressScreen(vm.workspaces, vm.tasks) }
             // [BARU, 18 Nov — restrukturisasi nav bawah jadi 3 tab] Rute buat 2 tab BARU, lihat
             // catatan panjang di definisi TABS di atas soal kenapa "tasks"/"progress" di atas
             // tetap hidup apa adanya.
-            composable("activity") { AktivitasScreen() }
+            composable("activity") {
+                // [UBAH, 26 Nov] Aktivitas bukan placeholder lagi — linimasa 7 hari terakhir (AktivitasScreen.kt).
+                // Buka bab → rute chapter/{id} yang sama dipakai Beranda/Favorit; buka tugas → tab Jadwal chip "Tugas".
+                AktivitasScreen(
+                    vm = vm,
+                    onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
+                    onOpenTasks = openTasksInJadwal
+                )
+            }
             composable("schedule") { JadwalScreen(vm) }
             // [BARU, 18-19 Nov — Task #49 "Bangun sistem Favorit"] Rute "favorit" — dibuka dari
             // item Akses Cepat "Favorit" di Beranda (lihat composable("home") di atas). Bukan tab
@@ -287,7 +380,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                     onBack = { nav.popBackStack() },
                     onOpenWorkspace = { id -> vm.selectWorkspace(id); nav.navigate("workspace/$id") },
                     onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
-                    onOpenTasks = { nav.navigate("tasks") }
+                    onOpenTasks = openTasksInJadwal
                 )
             }
             composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }) }
@@ -296,6 +389,19 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
     }
     } // tutup ModalNavigationDrawer
 
+    // [PECAH, 21 Nov — Kelompok A audit SOLID] Alur "ekosistem draft" (draftEditTarget/
+    // draftMatch/chapterPicker/newChapterPrompt) dipindah ke composable terpisah AppRootDialogs
+    // di bawah file ini — RuangKerjaApp sekarang murni ngatur drawer+NavHost+bottom-nav (SRP),
+    // render dialog level-root didelegasikan ke sana. Isi/aksi tiap dialog DISALIN APA ADANYA,
+    // nol ubahan perilaku — sama posisinya di tree composition (sejajar ModalNavigationDrawer,
+    // di luar NavHost), jadi tetap SELALU ter-compose berapa pun/di mana pun rute aktifnya,
+    // persis seperti sebelumnya. [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde Kelompok A
+    // — lihat CHANGELOG.
+    AppRootDialogs(vm)
+}
+
+@Composable
+private fun AppRootDialogs(vm: AppViewModel) {
     // [DIPINDAH, 19 Okt — masukan William: "untuk munculin pop up nya nggak usah di tutup
     // halaman notifikasi biar aja tetep di dalam sana, ribet kalau harus buka tutup lagi"]
     // Alur "ekosistem draft" (draftEditTarget, draftMatch, chapterPicker, newChapterPrompt) —
@@ -307,7 +413,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
     // di atas — jadi SELALU ter-compose berapa pun & di mana pun rute aktifnya. Isi & aksi tiap
     // dialognya PERSIS SAMA kayak sebelumnya, cuma lokasinya yang pindah (plus draft.title.
     // ifBlank{"Tanpa Judul"} di 2 tempat diganti draftDisplayTitle(draft) — lihat masukan
-    // William soal draft tanpa judul, util/ChapterNamer.kt).
+    // William soal draft tanpa judul, util/DraftNaming.kt).
     val draftEditTarget by vm.draftEditTarget.collectAsStateWithLifecycle()
     draftEditTarget?.let { d ->
         DraftEditorOverlay(vm = vm, initial = d, onDismiss = { vm.setDraftEditTarget(null) })
@@ -402,7 +508,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
     // udah ada atau bikin baru dengan nama buatan sendiri atau dari sistem, dan nama dari
     // sistem jangan template"] Muncul abis user mutusin draft perlu Bab BARU (baik dari alur
     // otomatis maupun pemindahan manual) — field nama udah keisi SARAN dari
-    // generateChapterName() (lihat util/ChapterNamer.kt), tapi user bebas ganti total sebelum
+    // generateChapterName() (lihat util/DraftNaming.kt), tapi user bebas ganti total sebelum
     // Bab-nya beneran dibikin di AppViewModel.confirmNewChapterName().
     val newChapterPrompt by vm.newChapterPrompt.collectAsStateWithLifecycle()
     newChapterPrompt?.let { prompt ->

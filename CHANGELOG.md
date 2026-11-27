@@ -11,6 +11,518 @@ Posisi file ini: ROOT project (sejajar `build.gradle`/`settings.gradle`), bukan 
 `app/src/main/kotlin/...` — pindah ke sini 13 Okt setelah ketauan struktur root sebenarnya
 (pengiriman 11 Okt sempat naruhnya salah tempat, di dalam folder source).
 
+## 27 November 2026 — companion-v2.2.68-20261127 (RENAME: langkah 1 audit penamaan, TIDAK DIUJI DI COMPILER)
+- UBAH: `network/CalendarService.kt` → `network/DeviceCalendarService.kt` (`object CalendarService` → `DeviceCalendarService`; hanya mengurus kalender di perangkat, beda dari `GoogleCalendarService`). Pemanggil di `AppViewModel` ikut diubah (satu import, empat pemakaian).
+- UBAH: `util/ChapterNamer.kt` → `util/DraftNaming.kt` (isinya nama Bab usulan dan judul tampilan draft; nama fungsi tidak berubah, jadi pemanggil tidak perlu diubah).
+- UBAH: KDoc `AiEngine` tidak lagi menyebut chain "Gemini→Groq→Cerebras" (usang sejak ai-proxy diperluas); komentar yang menyebut nama lama ikut disesuaikan.
+- File lama (`CalendarService.kt`, `ChapterNamer.kt`) dikosongkan, bukan dihapus, supaya zip menimpa file yang sama tanpa deklarasi ganda. `ui/screens/TaskScreen.kt` sudah kosong sejak v2.2.61. Ketiganya aman dihapus manual setelah build sukses (langkah di `docs/PANDUAN_PASANG_DAN_TES.md`).
+- Tidak ada perubahan perilaku. Sumber: `claude/audit-penamaan-struktur-27nov2026.md`.
+
+## 27 November 2026 — companion-v2.2.67-20261127 (FIX: Favorit tidak bisa ditandai dari mana pun, TIDAK DIUJI DI COMPILER)
+- BARU: aksi "Tambah ke Favorit" / "Hapus dari Favorit" di menu opsi Ruang Kerja, Bab, Tugas, dan Draft (drawer), serta ikon Favorit di bilah aksi pilih-banyak Materi. Sebelumnya `toggleFavorite*` hanya dipanggil dari layar Favorit (untuk melepas), jadi layar itu selalu kosong.
+- FIX: tanda favorit hilang diam-diam di tiga tempat: (1) sinkron — `applyRemoteUpsertWorkspace/Chapter/Material/Task` menimpa dengan versi server tanpa `favorited` (Draft sudah ditangani di v2.2.65); (2) `DraftEditor` membuat `Draft` dari nol di dua tempat tanpa `favorited`; (3) `AppViewModel.updateMaterial` membuat `Material` dari nol tanpa `favorited`. Ketiganya sekarang membawa/mempertahankan nilai lokal.
+- UBAH: duplikat Ruang Kerja/Bab/Materi tidak lagi mewarisi status favorit.
+- `favorited` tetap lokal-saja (tidak ada kolom di server, tidak ikut sinkron antar-perangkat).
+- File: `MainActivity.kt`, `AppRepository.kt`, `AppViewModel.kt`, `DraftEditor.kt`, `HomeDrawer.kt`, `JadwalScreen.kt`, `TabMateri.kt`, `TaskManageRow.kt`, `WorkspaceDetailScreen.kt`, `WorkspaceListScreen.kt`. Langkah tes: `docs/PANDUAN_PASANG_DAN_TES.md`.
+
+## 27 November 2026 — companion-v2.2.66-20261127 (build sukses, dites William)
+- BARU: `DraftSuggestionController.scanLegacyDrafts()` — draft yang belum punya entri saran apa pun dipindai tiap app dibuka (hanya mencatat PENDING; kapan muncul tetap diatur `DRAFT_DORMANT_MS`). Sebelumnya saran hanya dibuat saat editor draft ditutup, jadi draft lama tidak pernah dapat saran.
+- FIX: `checkDormantMatches()` bisa membaca `suggestions.json` kosong karena dimuat di `heavyJob` yang tidak menahan `isReady`; kini menunggu `awaitFullyReady()`.
+- UBAH: urutan `init{}` AppViewModel: kartu "Lanjutkan" → pindai draft lama → cek draft dormant.
+- File: `DraftSuggestionController.kt`, `AppViewModel.kt`, `build.gradle`.
+
+## 27 November 2026 — companion-v2.2.65-20261127 (build sukses, dites William)
+- FIX: judul draft hilang setelah tiap sinkron. Penyebab: tabel `drafts` tidak punya kolom `title`, `RemoteDraft` tidak punya field `title`, dan `applyRemoteUpsertDraft` menimpa seluruh draft lokal dengan versi server.
+- Kini: kolom `drafts.title` (migrasi `supabase/migrations/20261127_drafts_title.sql`, sudah dijalankan ke Supabase 27 Nov), `RemoteDraft.title` tanpa default Kotlin (kolom NOT NULL), dan `applyRemoteUpsertDraft` menggabungkan: judul/isi/waktu dari server, snooze/abaikan/favorit dipertahankan dari lokal.
+- Tanpa backfill: judul lama naik ke server saat draft diedit lagi (trigger LWW menolak `updated_at` yang sama). Judul yang sudah hilang sebelumnya tidak bisa dipulihkan.
+- File: `SyncModels.kt`, `AppRepository.kt`, `build.gradle`, migrasi SQL.
+
+## 27 November 2026 — companion-v2.2.64-20261127 (PILOT audit SOLID Kelompok C #10: ekosistem Draft-Suggestion dipecah dari AppViewModel, TIDAK DIUJI DI COMPILER)
+
+**Konteks:** William nanya "AppViewModel kewalahan? perlu dibuat modular? udah SOLID belum?" (27 Nov) setelah crash init-order v2.2.63; jawaban: belum SOLID penuh (AppViewModel 1632 baris/122 fungsi, 17 layar masih menerima `vm` utuh, interface cuma di `network/`). William: "Lanjutkan" → mulai pilot Kelompok C #10 sesuai laporan audit 21 Nov (pecah per-domain, satu domain dulu, yang paling terisolasi = Draft-Suggestion).
+
+**Diubah (3 file + 1 file baru):**
+1. `viewmodel/DraftSuggestionController.kt` (BARU, 308 baris, `internal class`) — seluruh ekosistem draft DIPOTONG-TEMPEL apa adanya dari `AppViewModel.kt` (komentar sejarah ikut): state `draftMatch`/`chapterPicker`/`manualMoveWorkspacePicker`/`newChapterPrompt`, pindah manual, dialog nama Bab baru, semua transisi status `DraftSuggestion` (PENDING/SEEN/SNOOZED/DISMISSED/ACCEPTED), `checkDraftMatch`, `checkDormantMatches`, `saveDraftAndCheckMatch`, `reopenSuggestion`, snooze/dismiss/pindah. Satu-satunya perubahan isi: `viewModelScope.launch` → `scope.launch` (parameter `scope` diisi `viewModelScope`, umur sama) dan `checkDormantMatches()` private → publik di dalam kelas internal. **Tanpa blok `init`** — tidak ada coroutine di konstruktor, jadi kelas bug v2.2.63 tidak bisa terulang di sini.
+2. `viewmodel/AppViewModel.kt` 1632 → 1393 baris — blok itu diganti 4 `val` + 14 fungsi delegasi satu-baris dengan NAMA PUBLIK YANG SAMA PERSIS (`draftMatch`, `moveDraftToWorkspace`, dst), jadi NOL layar/UI/`MainActivity.kt` yang berubah. `private val draftSuggestions = DraftSuggestionController(repo, viewModelScope)` dideklarasikan di atas semua properti yang memakainya; `init{}` (di akhir kelas) sekarang memanggil `draftSuggestions.checkDormantMatches()`. `NewChapterPrompt` tetap top-level di file ini (dipakai UI).
+3. `app/build.gradle` — versionCode 51, versionName 2.2.64.
+
+**Diperiksa:** (a) semua 18 anggota publik lama masih ada dengan tanda tangan sama; (b) tidak ada referensi tersisa ke `_draftMatch`/`_chapterPicker`/`_newChapterPrompt`/`_manualMoveWorkspacePicker`/`upsertSuggestionStatus`/`finishMoveDraft` di `AppViewModel.kt` selain komentar; (c) kode controller tidak menyentuh anggota AppViewModel lain (tidak ada `getApplication`/`prefs`/`syncManager`/`ai`); (d) semua tipe/fungsi yang dipakai (`DraftMatch`, `MatchConfidence`, `findMatchingWorkspace`, `generateChapterName`, `DRAFT_DORMANT_MS`, entity `data.db.*`) PUBLIK; (e) `kt_balance_check.py` OK; (f) skrip baru `kt_init_order_check.py` (heuristik "properti dideklarasikan setelah init{}") — 0 peringatan, dan `init{}` hanya ada SATU di seluruh project.
+
+**Risiko / belum teruji:** belum dikompilasi. Kelas risiko yang paling mungkin (pola 4 bug compiler sebelumnya): visibilitas — di sini `internal class` dipakai sebagai tipe properti `private` di kelas publik (diperbolehkan Kotlin) dan semua `val` publik AppViewModel hanya mengekspos tipe publik. Risiko perilaku: urutan inisialisasi (sudah dijaga, lihat di atas) dan umur `scope` (sama dengan viewModelScope). **Kalau build gagal, kirim lognya.** Domain lain (Tasks, Jadwal, AI, Mind Map, dst) SENGAJA belum disentuh — satu domain per ronde, dites di device dulu.
+
+**Yang perlu dites William di device:** (1) simpan draft yang kata kuncinya cocok nama Ruang Kerja → saran muncul di Notifikasi; (2) pop-up saran draft: Lihat / Pindahkan / Nanti / Abaikan; (3) Pindahkan ke workspace berisi >1 bab → pemilih bab, "Bab baru" → dialog nama; (4) pindah manual dari drawer draft; (5) tap riwayat di Notification Center membuka pop-up lagi.
+
+## 27 November 2026 — companion-v2.2.63-20261127 (FIX ROOT CAUSE: force-close saat startup — TERBUKTI lewat stack trace, TIDAK DIUJI DI COMPILER)
+
+**Bukti:** pencatat diagnostik v2.2.62 menghasilkan `rkr-diagnostik-*.txt` (William kirim 10 file, semuanya trace yang sama, 5 kali percobaan buka app dalam ~40 detik):
+`NullPointerException: Attempt to invoke interface method 'MutableStateFlow.setValue(Object)' on a null object reference` di `AppViewModel$resolveLastChapterCard$1.invokeSuspend (AppViewModel.kt:1594)`, dipanggil dari `AppViewModel.<init> (AppViewModel.kt:480)`.
+
+**Akar masalah — urutan inisialisasi Kotlin, bukan data:** blok `init { viewModelScope.launch { ... } }` ada di baris ~479, sedangkan `_lastChapterCard` (MutableStateFlow) dideklarasikan di baris ~1576. Kotlin menjalankan `init{}` dan inisialisasi properti BERURUTAN dari atas ke bawah, jadi saat `init{}` jalan, `_lastChapterCard` masih NULL. `viewModelScope` memakai `Dispatchers.Main.immediate`: kalau `repo.isReady()` SUDAH true saat ViewModel dibuat, `first { it }` tidak suspend, dan seluruh coroutine (termasuk `resolveLastChapterCard`) jalan LANGSUNG di dalam konstruktor — sebelum `_lastChapterCard` ada. NPE pertama (baris 1592, di dalam `try`) ketangkap `catch (e: Exception)`, lalu `catch` itu sendiri menulis `_lastChapterCard.value = null` (baris 1594) → NPE kedua, tidak ketangkap → app mati.
+**Kenapa kadang jalan, kadang tidak:** tergantung balapan waktu — kalau data lokal belum selesai terbaca saat ViewModel dibuat, `first { it }` suspend dan coroutine baru lanjut SETELAH konstruktor selesai (semua properti sudah ada) → aman. Kalau data sudah siap lebih dulu → crash. Ini cocok dengan pola lama "bisa lewat Run AndroidIDE tapi tidak dari ikon", dan kemungkinan juga insiden lama serupa (v2.2.42/v2.2.46, FC-saat-ada-draft) — itu DUGAAN, tidak terbukti; hanya yang ada di trace ini yang terbukti. Perubahan v2.2.60 tidak menyentuh kode ini; ia hanya mengubah waktu/beban startup sehingga balapan kalah.
+
+**Dugaan saya di v2.2.62 SALAH:** "state navigasi tersimpan menunjuk rute `tasks` yang dihapus" — trace menunjukkan bukan itu. `super.onCreate(null)` DIKEMBALIKAN ke `super.onCreate(savedInstanceState)` di `MainActivity.kt` (tidak ada alasan lagi menghilangkan pemulihan state).
+
+**Diubah:**
+1. `viewmodel/AppViewModel.kt` — blok `init{}` (cek draft dormant + pulihkan kartu "Lanjutkan") DIPINDAH ke PALING BAWAH kelas, sehingga semua properti sudah terinisialisasi sebelum coroutine-nya jalan. Isi blok TIDAK diubah sama sekali (dipotong-tempel). Di lokasi lamanya ditinggalkan komentar penunjuk. Sudah dicek: hanya ada SATU blok `init{}` di file ini.
+2. `MainActivity.kt` — `super.onCreate(savedInstanceState)` dikembalikan (lihat di atas). `StartupDiagnostics` TETAP dipakai (tidak diubah) — berguna kalau ada crash lain.
+3. `app/build.gradle` — versionCode 50, versionName 2.2.63.
+
+**Risiko / belum teruji:** belum dikompilasi. Pemindahan blok murni urutan — risiko kompilasi rendah, tapi kalau ada properti yang BERGANTUNG pada efek samping `init{}` lama (tidak ditemukan: blok itu hanya meluncurkan coroutine), perilakunya bisa berubah. Pelajaran: `init{}` yang meluncurkan coroutine harus di bawah semua properti; ada kemungkinan pola yang sama di ViewModel/kelas lain — belum diaudit di ronde ini.
+
+## 26 November 2026 — companion-v2.2.62-20261126 (MITIGASI + DIAGNOSTIK: app v2.2.60 nyangkut di splash lalu keluar sendiri, BELUM root-cause-confirmed, TIDAK DIUJI DI COMPILER)
+
+**Laporan William (18:00):** setelah build v2.2.60 sukses, app tidak bisa dibuka — nyangkut sebentar di splash lalu "ditendang" keluar, tanpa pesan error. Logcat AndroidIDE tidak bisa dinyalakan, jadi TIDAK ADA stack trace. Tidak saya minta lagi.
+
+**Yang diperiksa lewat baca kode:** selisih startup v2.2.59 → v2.2.60 sangat kecil (`MainActivity.kt`: rute `tasks` dihapus + lambda `openTasksInJadwal`; `BerandaDashboard.kt`: ukuran kartu Lanjutkan). Tidak ada kerja berat di main thread atau jalur yang jelas crash. **Dugaan terkuat (BELUM terbukti):** state tumpukan halaman Navigation yang tersimpan sistem masih menyimpan rute `tasks` yang kini tidak ada → "Restoring the Navigation back stack failed" saat dibuka dari ikon/recents. Pola ini cocok dengan insiden lama (v2.2.46: gagal dari ikon, tapi lewat tombol Run AndroidIDE bisa). Dugaan kedua: data draft/isi besar. Dua-duanya TIDAK bisa dipastikan tanpa log.
+
+**Diubah (2 file + 1 file baru):**
+1. `MainActivity.kt` — `super.onCreate(null)`: state lama tidak dipulihkan, jadi rute usang tidak bisa bikin crash restore. Efek samping: kalau proses dimatikan Android saat di background, app kembali ke Beranda (bukan halaman terakhir).
+2. `util/StartupDiagnostics.kt` (BARU) + 2 pemanggil di `MainActivity.kt` — kalau crash atau main thread macet >6 detik sebelum komposisi pertama, ditulis file `rkr-diagnostik-*.txt` di folder Unduh (Android 10+; berisi stack trace + jejak startup). Hanya MENCATAT, app tetap crash seperti biasa. Semua dibungkus try/catch. Ini keputusan baru: usulan crash logger sebelumnya (soal FC-draft) ditolak William, tapi ini situasi berbeda — app tidak bisa dibuka dan logcat tidak ada.
+3. `build.gradle` — versionCode 49, versionName 2.2.62. Berisi juga halaman Aktivitas v2.2.61 (belum dikonfirmasi build).
+
+**Jujur soal risiko:** (a) `super.onCreate(null)` tidak menolong kalau penyebabnya bukan state tersimpan; (b) pencatat tidak menangkap crash yang terjadi SEBELUM `MainActivity.onCreate` (mis. di inisialisasi Application/provider) dan, kalau prosesnya dibunuh sistem tanpa exception, hanya jaga-main-thread yang bisa menangkap; (c) kode baru belum dikompilasi — risiko: pemanggilan MediaStore.Downloads (API 29, sudah dijaga cek versi).
+
+## 26 November 2026 — companion-v2.2.61-20261126 (BARU: halaman Aktivitas dibangun sesuai rancangan, TIDAK DIUJI DI COMPILER)
+
+Permintaan William: "Buat halaman aktivitas jadi layak gini, yang sekarang masih kosong" (+ screenshot rancangan).
+Sekaligus: usulan crash logger untuk FC-saat-ada-draft DITOLAK William ("Kayaknya nggak perlu sih") — tidak ada
+kode FC yang diubah, urusan itu ditutup kecuali William mengangkatnya lagi.
+
+- `ui/screens/AktivitasScreen.kt` — DITULIS ULANG (dulu placeholder kosong): header "Aktivitas / Riwayat aktivitasmu
+  di RKR.", 4 kartu statistik (Materi, Catatan, Ringkasan, Tugas Selesai — ketuk kartu = pasang filter), chip filter
+  (Semua/Materi/Catatan/Ringkasan/Tugas), linimasa per hari (Hari Ini / Kemarin / tanggal) dengan ikon lingkaran
+  berwarna + garis penghubung vertikal, kartu berisi judul + subjudul + jam + chevron, footer "Menampilkan aktivitas
+  7 hari terakhir", dan keadaan kosong (belum ada aktivitas sama sekali / kosong untuk filter tertentu).
+  Ketuk baris: materi/catatan bab/ringkasan → buka bab; catatan cepat → buka editor draft; tugas → tab Jadwal chip "Tugas".
+- `MainActivity.kt` — rute `activity` sekarang `AktivitasScreen(vm, onOpenChapter, onOpenTasks)` (memakai
+  `openTasksInJadwal` yang sudah ada); komentar TABS diperbarui. Tidak ada rute/skema lain yang berubah.
+- `app/build.gradle` — versionCode 48, versionName 2.2.61.
+
+PENTING — ASAL DATA (jujur): app TIDAK punya log aktivitas. Linimasa DITURUNKAN dari `createdAt`/`updatedAt` data yang
+sudah ada; skema & penyimpanan TIDAK diubah. Akibatnya riwayat ini perkiraan, bukan catatan kejadian sebenarnya:
+1. Satu baris per item: materi/catatan cepat yang dibuat dalam 7 hari tampil sekali ("Menambahkan/Membuat"); edit
+   sesudahnya tidak jadi baris baru. Yang dibuat lebih lama tapi diubah dalam 7 hari tampil sebagai "Memperbarui".
+2. "Diubah" = updatedAt > createdAt + 60 detik. updatedAt juga bergeser karena tandai favorit atau sinkron dari
+   perangkat lain, jadi sesekali ada baris "Memperbarui" yang bukan edit isi.
+3. Bab menyimpan catatan DAN ringkasan dengan satu updatedAt → tidak bisa dibedakan. Hanya catatan terisi → "Catatan";
+   hanya ringkasan terisi → "Ringkasan"; keduanya terisi → jenis "Lainnya" (hanya di filter Semua, tidak dihitung di
+   kartu statistik); keduanya kosong → tidak ditampilkan. Membuat peta pikiran juga menyentuh updatedAt bab, jadi bisa
+   tercatat sebagai "Memperbarui ringkasan".
+4. "Menyelesaikan tugas" memakai updatedAt tugas berstatus Selesai (tidak ada stempel waktu selesai). Mengubah tugas
+   itu belakangan (mis. sinkron kalender) menggeser waktunya.
+5. Angka kartu statistik = jumlah baris jenis itu dalam 7 hari terakhir, bukan total seumur hidup. Zona waktu = zona perangkat.
+Kalau William ingin riwayat yang akurat (siapa/kapan persisnya), itu perlu log aktivitas sungguhan (tabel baru +
+pencatatan di tiap aksi) — perubahan terpisah, sengaja TIDAK dikerjakan di ronde ini.
+
+Deviasi dari rancangan / hal yang belum pasti: teks subjudul tiap baris (mis. "Menambahkan materi · Bab · Ruang Kerja")
+dan warna ikon per jenis (aksen tema, kuning, ungu, hijau) adalah pilihan saya karena detail rancangan tidak bisa saya
+cocokkan piksel demi piksel. Kode BELUM dikompilasi — risiko utama: nama ikon/impor dan pengukuran IntrinsicSize di
+LazyColumn; kalau Gradle error, tempel lognya.
+
+## 26 November 2026 — companion-v2.2.60-20261126 (UBAH: halaman Tugas pindah penuh ke Jadwal + kartu Lanjutkan dikecilkan, TIDAK DIUJI DI COMPILER)
+
+**Konfirmasi William (26 Nov 12:50):** v2.2.59 BUILD SUKSES dan garis hitam di atas bottom nav sudah
+hilang — diagnosis inset ganda terbukti benar di device. (Entri v2.2.59 di bawah tetap berlaku.)
+
+**Permintaan William (3 hal):**
+1. *"Card Todo list di beranda mengarah ke halaman ini [Tugas & Jadwal], ini harusnya ada tab jadwal kan?
+   ... aku mau semua logic dari halaman yang di screenshot itu dipindah"* + *"di halaman jadwal utama bikin
+   Fab nya bisa bikin Todo list atau jadwal, dikasih pilihan kayak di beranda"*.
+2. *"Di beranda kecilkan card lanjutkan materi, itu sekarang terlalu besar dibandingkan yang lain."*
+3. Pertanyaan: apakah CHANGELOG sudah diupdate, termasuk soal draft — lihat bagian "Draft" di bawah.
+
+**1. Tugas pindah ke Jadwal.** Ini MENGGANTIKAN keputusan 25 Nov ("TaskScreen.kt tetap terpisah").
+- `ui/screens/JadwalScreen.kt`: FAB buka menu 2-pilihan **Jadwal / Todo List** (`JadwalCreateMenuSheet`,
+  gaya sama seperti menu FAB Beranda). "Todo List" → `AddTaskSheet`. Chip **"Tugas"** sekarang membuka
+  manajer tugas PENUH (semua tugas, bukan per-tanggal): filter status Semua/Belum/Dikerjakan/Selesai,
+  centang, pil prioritas+status, tenggat, menu titik-tiga (sinkron Google Calendar/kalender HP,
+  pengingat, hapus), empty-state. Mode "Semua" (per-tanggal) memakai baris yang sama. Plumbing izin
+  kalender/notifikasi + OAuth Google Calendar disalin dari TaskScreen.kt tanpa perubahan logic.
+  `JadwalLaunchRequest` (object kecil) dipakai Beranda/Favorit supaya Jadwal langsung terbuka di chip "Tugas".
+- BARU `ui/components/TaskManageRow.kt`: `TaskRow` lama (private di TaskScreen.kt) dipindah apa adanya jadi
+  composable publik + helper `taskStatusLabel`; satu-satunya tambahan: parameter `showDivider`.
+- BARU `ui/components/AddTaskSheet.kt` (ekstraksi form "Tugas Baru", disiapkan 25 Nov, BARU DIKIRIM sekarang).
+  Duplikasi plumbing izin/OAuth antara AddTaskSheet.kt dan JadwalScreen.kt SENGAJA (jalur OAuth yang sudah
+  jalan tidak disatukan/diutak-atik).
+- `MainActivity.kt`: rute `composable("tasks")` dihapus; Akses Cepat "Todo List" & item Favorit memakai
+  `openTasksInJadwal` (skema tab yang sama dengan NavigationBarItem: launchSingleTop + popUpTo(home){saveState}
+  + restoreState).
+- `ui/screens/TaskScreen.kt`: DIKOSONGKAN (hanya komentar). **Aman dihapus dari project** — dibiarkan kosong
+  supaya zip tetap menimpa file yang sama dan tidak menyisakan versi lama yang masih bisa dikompilasi.
+- Dicek grep: tidak ada lagi pemanggil `TaskScreen(` maupun `navigate("tasks")`.
+- **Perubahan perilaku yang perlu diketahui:** di kartu "Todo List" per-tanggal, mengetuk baris tidak lagi
+  mencentang — centang lewat ikon bulat di kiri (sama seperti di halaman Tugas lama). Daftar "Semua tugas"
+  memakai urutan data apa adanya (sama seperti halaman lama).
+
+**2. Kartu "Lanjutkan" (`BerandaDashboard.kt`, `LanjutkanCard`):** padding 16dp → 12dp horizontal / 10dp
+vertikal, judul 16→14sp, nama ruang kerja 12→11sp, bar progres 6→4dp, jarak antar baris dirapatkan.
+Isi & logic nol diubah. Ukuran tebakan proporsional (belum diukur di device).
+
+**3. Draft / FC (penyelidikan lewat baca kode, 26 Nov — TIDAK ada kode FC yang diubah):** William melaporkan
+RKR FC saat dibuka setelah log Gradle ditempel ke sebuah draft, dan aman setelah draft dihapus. Yang diperiksa:
+drawer draft (`HomeDrawer.kt`/`draftDisplayTitle`), editor draft (parser blok, VisualTransformation, autosave),
+`DraftMatcher`/`checkDraftMatch`/`checkDormantMatches`, Notification Center, 3 receiver notifikasi,
+`JsonFileStore` (load/save sudah di-try/catch), `SyncManager.syncNow` (di-catch). **Tidak ditemukan jalur yang
+jelas crash karena isi log, dan tidak ada hal mencurigakan pada isi draft itu sendiri.** Dua kelemahan laten
+ditemukan tapi BELUM terbukti jadi penyebab dan sengaja TIDAK ditambal tanpa bukti: (a) `AppRepository.upsertDraft`
+check-then-insert tidak atomik (bisa menghasilkan id draft ganda → `LazyColumn(key=id)` di drawer crash);
+(b) `checkDormantMatches()` di `init` AppViewModel tanpa try/catch (hanya jalan untuk draft yang didiamkan ≥7 hari,
+jadi tidak cocok dengan kejadian "beberapa jam"). Aplikasi belum punya crash logger — usulan ronde berikutnya.
+
+**CATATAN JUJUR:** `kt_balance_check.py` OK untuk 7 file yang disentuh, tapi tidak ada compiler/device di sini
+dan ronde ini lebih besar dari biasanya (2 file baru + ekstraksi `AddTaskSheet.kt` yang belum pernah dikompilasi).
+Kalau build gagal, kirim log-nya — kelas error yang paling mungkin: visibilitas/scope (lihat pola v2.2.49/51/58).
+
+---
+
+## 26 November 2026 — companion-v2.2.59-20261126 (FIX "ruang hitam" di atas bottom nav — AKAR MASALAH SEBENARNYA, TIDAK DIUJI DI COMPILER)
+
+**Laporan William** (ketiga kalinya sejak 23 Nov, 25 Nov 18:31): v2.2.56/57/58-FIX sukses build, tapi
+*"yang kau ubah cuma membesarkan ukuran layarnya, nggak ada efek ke yang hitam itu"* — dan
+*"menurutku ini karena menu bottom sama layer screen utama beda file dan nggak cocok jadi nggak pas,
+di halaman Jadwal juga sama"*. **Pengamatan William itu benar** — penyebabnya memang di pertemuan
+bottom nav (MainActivity.kt) dengan layar di atasnya, BUKAN di isi/tinggi konten Beranda.
+
+**Root cause (dikonfirmasi lewat dokumentasi resmi, belum lewat device):** Scaffold LUAR di
+`MainActivity.kt` sudah menyisihkan tempat untuk `NavigationBar` (termasuk inset navigation bar
+sistem) lewat `padding`, tapi padding itu tidak ditandai "sudah dikonsumsi" ke anak-anaknya. Tiap
+layar tab (Beranda/Aktivitas/Jadwal) punya Scaffold SENDIRI tanpa `bottomBar`, dan default
+`contentWindowInsets`-nya = `WindowInsets.systemBars` → ia menambahkan padding bawah setinggi inset
+nav-bar sistem LAGI. Inset yang sama terhitung DUA KALI → strip kosong (warna `AppBg`, tampak "hitam"
+di samping bar yang lebih terang) tepat di atas bottom nav; FAB ikut terangkat sebesar strip itu.
+Sumber: developer.android.com/develop/ui/compose/system/material-insets ("Scaffold does not apply the
+insets to content"; contoh `Modifier.consumeWindowInsets(innerPadding)`).
+
+**Fix (1 baris efektif) — `MainActivity.kt`:** `NavHost(modifier = Modifier.padding(padding)
+.consumeWindowInsets(padding).background(AppBg))`. Di rute non-tab (tanpa NavigationBar) `padding`
+bawah = 0 → nol yang dikonsumsi → perilaku sama seperti sebelumnya. Dialog/overlay (DraftEditorOverlay,
+SearchOverlay, AppDialog) berjendela terpisah dengan inset sendiri → tidak terpengaruh.
+
+**Revert — `ui/screens/WorkspaceListScreen.kt`:** dua percobaan sebelumnya DIBANGUN DI ATAS DIAGNOSIS
+YANG SALAH (saya sebut penyebabnya "isi Beranda terlalu pendek + FAB tetap di pojok"), jadi
+dikembalikan ke kondisi sebelum v2.2.56:
+- `contentPadding` bawah 76dp → **96dp** lagi (3 tempat: cabang kosong, grid, list) — v2.2.56.
+- Logika "FAB inline" dibuang seluruhnya: `gridState`/`listListState`/`gridFits`/`listFits`/
+  `fabFitsInline`, `InlineAddFab`, item "+" inline di grid & list, pembungkus `if (!fabFitsInline)`,
+  import `rememberLazyGridState` — v2.2.58 / 58-FIX. FAB balik selalu ngambang di pojok kanan-bawah.
+Digrep: nol referensi tersisa selain satu baris komentar penjelasan.
+
+**Yang TIDAK diubah:** Aktivitas/Jadwal/Tugas/Favorit — semuanya otomatis ikut terbantu karena fix ada
+di titik pertemuan NavHost, bukan di tiap layar. v2.2.56 (chip Minggu) & v2.2.57 (back-stack
+`nav.navigate("schedule")`) TIDAK disentuh.
+
+**CATATAN JUJUR:** `kt_balance_check.py` OK untuk `MainActivity.kt` & `WorkspaceListScreen.kt`, tapi
+tidak ada compiler/device di sini. Diagnosis ini lebih kuat dari dua percobaan sebelumnya (ada sumber
+resmi + menjelaskan KENAPA ubah padding/FAB tidak berefek), tetapi tetap BELUM terbukti di HP kamu.
+Kalau strip masih ada setelah build ini, jangan tebak lagi: minta screenshot + info apakah strip ada
+di semua tab atau hanya sebagian, supaya penyebab kedua (kalau ada) bisa dipisah.
+
+**Terpisah (belum dikerjakan):** FC saat membuka RKR kalau draft berisi log Gradle — belum ketemu
+penyebab pasti lewat baca kode, lihat balasan chat. Tidak ada kode FC yang diubah di ronde ini.
+
+---
+
+## 25 November 2026 — companion-v2.2.58-20261125-FIX (FIX compiler SUNGGUHAN: "Unresolved reference 'fabFitsInline'")
+
+**Laporan William** (build log Gradle asli, `:app:compileDebugKotlin`): v2.2.56 & v2.2.57 BUILD SUKSES. v2.2.58 (fix FAB inline di bawah) GAGAL — 2 error di `WorkspaceListScreen.kt:430`:
+```
+Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+Unresolved reference 'fabFitsInline'.
+```
+
+**Root cause (dikonfirmasi, bukan dugaan):** `gridState`/`listListState`/`gridFits`/`listFits`/`fabFitsInline` ditulis di DALAM `Column(Modifier.fillMaxSize()) { ... }`. Tapi baris `if (!fabFitsInline) { ... }` yang membungkus FAB ngambang ada DI LUAR `Column` itu (sibling level, langsung di dalam `Box` pembungkus layar) — begitu `Column`-nya selesai/ditutup, `fabFitsInline` ikut keluar lingkup (scope) Kotlin, jadi genuinely tidak dikenal di titik pemakaiannya. Pesan error pertama ("inferred type WideNavigationRailValue") cuma efek samping dari kompiler mencoba memulihkan diri dari referensi yang gagal — bukan konflik nyata dengan tipe itu (tidak disentuh sama sekali di ronde ini).
+
+**Fix:** blok deklarasi dipindah ke level `Box` luar, SEBELUM `Column` dibuka — jadi kelihatan oleh KEDUA pemakai (isi `Column` yang menentukan grid/list/padding, DAN FAB ngambang di luar `Column`). Nol logic diubah, cuma lokasi baris.
+
+**Diverifikasi tambahan ronde ini:** `kt_balance_check.py` OK, digrep seluruh file pastikan `fabFitsInline`/`gridFits`/`listFits`/`gridState`/`listListState` masing-masing cuma dideklarasikan SEKALI (nol duplikasi tersisa dari pemindahan).
+
+---
+
+## 25 November 2026 — companion-v2.2.58-20261125 (UBAH: tombol "+" Beranda gak lagi ngambang sendirian kalau isi layar pendek, TIDAK DIUJI DI COMPILER)
+
+**Pertanyaan William** (balasan soal ruang kosong Beranda yang ronde kemarin cuma dikecilin
+sebagian, bukan dihilangkan total): *"Emangnya nggak bisa kalau Fab nya di buat lebih tinggi?"*
+
+**Kenapa bukan sekadar "digeser naik permanen":** sudah dicek dulu — kalau tombol "+" nya SELALU
+digeser naik (misal nempel pas di bawah kartu terakhir, permanen, gak peduli isi Beranda panjang
+atau pendek), itu AMAN kalau isinya pendek, tapi begitu daftar Ruang Kerja kamu nambah banyak
+(isi Beranda jadi panjang, perlu discroll), tombol yang digeser naik itu malah nongol DI TENGAH
+layar nutupin kartu, bukan di ujung bawah lagi — lebih parah dari sekarang. Jadi gak ada versi
+"statis" yang bener buat 2 kondisi (pendek & panjang) sekaligus — dicek juga dokumentasi resmi
+Android ([Scaffold](https://developer.android.com/develop/ui/compose/components/scaffold)):
+FAB didokumentasikan nempel di pojok layar, gak ada mekanisme bawaan "ikut nempel di bawah
+konten kalau kontennya pendek".
+
+**Yang dikerjakan (KONDISIONAL, bukan statis) — `ui/screens/WorkspaceListScreen.kt`:**
+Ditambah pengukuran "apa isi Beranda muat di layar tanpa discroll" (pakai `LazyGridState`/
+`LazyListState.canScrollForward`/`canScrollBackward` punya Compose, dokumentasi resminya
+dicek dulu) buat tiap mode (grid & list):
+- **Kalau isinya PANJANG** (perlu discroll) → tombol "+" PERSIS SAMA kayak sekarang, ngambang
+  di pojok kanan-bawah layar, gak berubah apa-apa.
+- **Kalau isinya PENDEK** (udah muat semua tanpa scroll) → tombol "+" dipindah jadi baris biasa
+  tepat di bawah kartu/baris terakhir (bukan ngambang lagi) — rasanya jadi "nempel abis konten",
+  itu yang dimaksud "lebih tinggi" tadi, cuma caranya ikut ngukur konten, bukan angka tetap.
+  Styling tombolnya (warna/bentuk/ukuran ikon) disamain persis sama versi ngambang, cuma
+  posisinya beda.
+
+Cabang Beranda yang Ruang Kerjanya masih kosong SENGAJA dibiarkan apa adanya (dia udah punya
+tombol "Buat Ruang Kerja" sendiri, nambah "+" lagi di situ malah dobel/bingung).
+
+**CATATAN JUJUR (resiko, sudah didiskusikan sebelum dikerjakan):** dokumentasi resmi
+`canScrollForward`/`canScrollBackward` bilang keduanya DEFAULT `false` sebelum Compose sempat
+ngukur layout (bukan berarti "beneran muat"). Sudah ditambah penjaga (nunggu ada hasil
+pengukuran dulu sebelum nganggep "muat") buat ngurangin resikonya, TAPI app ini sendiri PERNAH
+kena bug sejenis persis (FIX 15 Okt — FAB "loncat" sesaat pas app baru dibuka, karena status
+rute belum settle di frame pertama). Penjaga di ronde ini ngurangin besar resikonya, bukan
+jaminan nol "kedip" satu frame di semua device — gak ada compiler/device buat mastiin sebelum
+sampai ke kamu. Kalau kelihatan ada tombol "+" yang sempat lompat/kedip sesaat pas halaman
+Beranda baru kebuka, kabarin — itu persis resiko yang dicatat di sini.
+
+## 25 November 2026 — companion-v2.2.57-20261125 (FIX nyata: bottom nav "nggak bisa" dipencet abis buka Jadwal dari kartu Kalender di Beranda, TIDAK DIUJI DI COMPILER)
+
+**Laporan William**: abis buka tab Jadwal lewat kartu "Kalender" di Akses Cepat Beranda, nge-tap
+"Beranda" atau menu lain di bottom nav nggak ngefek.
+
+**Root cause (audit `MainActivity.kt`):** "schedule" adalah salah satu dari 3 rute TAB bottom-nav
+(`home`/`activity`/`schedule`, lihat `TABS`). Satu-satunya cara AMAN pindah ke/antar rute tab di
+Navigation Compose adalah selalu lewat kombinasi `launchSingleTop + popUpTo(start){saveState} +
+restoreState` — persis yang dipakai `NavigationBarItem` di bottom nav, dan persis rekomendasi
+resmi Android ([Navigating to each destination](https://developer.android.com/guide/navigation/navigation-ui),
+pola untuk `BottomNavigationView`/`NavigationBar`). Kartu "Kalender" di Beranda (`onOpenSchedule`)
+ternyata cuma manggil `nav.navigate("schedule")` POLOS — push instance "schedule" BARU ke back
+stack TANPA skema yang sama, jadi ada 2 "jalur" tidak konsisten menuju rute tab yang sama di back
+stack sekaligus. **Fix:** disamain persis kayak nge-tap tab "Jadwal" sendiri (tambah
+`launchSingleTop + popUpTo("home"){saveState=true} + restoreState=true`) — cuma 1 baris berubah
+di `MainActivity.kt`.
+
+**CATATAN JUJUR:** ini satu-satunya inkonsistensi nyata yang ketemu dari audit kode navigasi (digrep
+seluruh project — cuma 1 titik `nav.navigate("schedule")` polos, sudah diperbaiki). `JadwalScreen.kt`
+(v2.2.55) sendiri sudah dibaca ulang lengkap, nggak ketemu logic yang beda tergantung dari mana layar
+itu dibuka. Kalau setelah fix ini bottom nav masih kerasa macet di alur yang sama, kemungkinan ada
+sebab lain yang butuh detail lebih spesifik (pesan error/force-close, atau persis kapan macetnya).
+
+
+
+**Laporan William** (screenshot Beranda + dialog "Jadwal Baru"): (1) ruang kosong di bawah daftar
+Beranda, di atas menu bottom, kelihatan makin besar & "nggak enak dilihat"; (2) kartu/dialog buat
+bikin jadwal baru ("Jadwal Baru") perlu dibenerin.
+
+1. **FIX BENERAN (bug, bukan kosmetik) — `ui/components/CommonComponents.kt`, `ScheduleEntryDialog`,
+   baris "Hari":** chip hari Senin–Minggu dulu ditaruh dalam `Row` polos tanpa scroll/wrap. Dialog
+   bawaan Compose (`Dialog(...)`) lebarnya DIBATASI sendiri oleh sistem (nggak selebar layar penuh),
+   dan total lebar 7 chip lebih lebar dari itu — chip ke-7 ("Min"/Minggu) jadi KEPOTONG DI LUAR
+   jendela dialog, bukan cuma ketutup tapi beneran nggak bisa dijangkau/dipencet sama sekali. Jadi
+   selama ini **Minggu nggak pernah bisa dipilih** sebagai hari jadwal berulang lewat dialog ini —
+   bug asli, baru ketahuan dari laporan screenshot kali ini. **Diganti** `Row` → `FlowRow` (dari
+   `androidx.compose.foundation.layout`, sudah stabil/non-experimental, sudah tercakup wildcard
+   import file ini — BUKAN API baru yang berisiko, cuma belum pernah dipakai di file manapun di
+   proyek ini sebelumnya, jadi tetap dicatat sebagai hal baru). `FlowRow` otomatis lanjut ke baris
+   ke-2 kalau 7 chip nggak muat dalam satu baris — semua hari SELALU kelihatan & bisa dipencet,
+   berapa pun lebar layar/dialognya, tanpa perlu gesture geser yang nggak ada indikatornya. Logic
+   tiap chip (warna terpilih, toggle klik) **nol diubah**.
+
+2. **Perbaikan kecil (bukan fix total, lihat alasan jujur di bawah) — `ui/screens/WorkspaceListScreen.kt`,
+   3 `contentPadding` (cabang kosong/grid/list):** dikecilin dari `96.dp` → `76.dp` (pas di atas
+   area tombol "+" ngambang, 56dp tinggi + 20dp jarak bawah = 76dp — masih aman nggak ketutup).
+   **CATATAN JUJUR:** ruang kosong besar yang dilaporkan BUKAN murni dari angka padding ini — itu
+   gabungan dari isi Beranda (Progres/Todo/Akses Cepat/Materi Terbaru/Jadwal Hari Ini + daftar Ruang
+   Kerja) yang belum cukup tinggi buat mengisi satu layar penuh, jadi sisanya ya warna latar polos.
+   Ini perilaku NORMAL Compose buat daftar yang bisa discroll tapi isinya pendek — bukan kebocoran
+   layout — dan jadi LEBIH KELIHATAN sejak kartu-kartu dikecilin di ronde 23 Nov (permintaan William
+   sendiri). Perbaikan di ronde ini cuma motong ~20dp dari ruang kosongnya (penurunan nyata tapi
+   kecil), BUKAN menghilangkan semuanya. Perbaikan total (tombol "+" ikut nempel di bawah konten
+   kalau kontennya pendek, bukan selalu diam di pojok layar) butuh logic baru ngukur tinggi konten
+   vs. tinggi layar (`LazyListState`/`LazyGridState`) — sengaja BELUM dikerjakan ronde ini karena
+   resikonya lebih tinggi untuk perbaikan yang sifatnya kosmetik, dan belum ada compiler buat
+   mastiin logic itu benar. Ditawarkan ke William sebagai ronde terpisah kalau masih mau dikejar.
+
+
+
+**Lanjutan setelah William konfirmasi companion-v2.2.54 (ISP pilot ProgressScreen.kt) berhasil build.** William kirim screenshot referensi desain Jadwal baru ("Halaman jadwal di buat kayak gini bisa kan?") — kalender grid bulan (Minggu di kolom pertama) dengan titik penanda per-tanggal, tab filter "Semua/Agenda/Tugas", detail per-tanggal terpilih ("Agenda" + "Todo List"), dan "Agenda Mendatang". Ini di LUAR audit SOLID (sama seperti ronde v2.2.53 kemarin), jadi Kelompok B item #9 + 4 layar ISP sisa TETAP di-pause.
+
+**Versi SEBELUMNYA (18 Nov):** `JadwalScreen.kt` cuma daftar flat `ScheduleEntry` dikelompokkan per NAMA HARI (Senin..Minggu) — lepas dari kalender/tanggal beneran. **Versi BARU:** kalender bulan sungguhan (navigasi ‹ bulan › dengan `java.time.YearMonth`) + tanggal bisa diketuk buat lihat detail "Agenda"+"Todo List" di tanggal itu, plus daftar "Agenda Mendatang" (14 hari ke depan).
+
+**Keputusan skema (PENTING, dibaca dulu sebelum sentuh file ini lagi):** `ScheduleEntry` TIDAK diberi field tanggal spesifik baru — TETAP `daysOfWeek: Set<Int>` berulang-mingguan (`Entities.kt` nol diubah). Jadi "Agenda" di kalender = `ScheduleEntry` yang `daysOfWeek`-nya cocok sama day-of-week tanggal yang dipilih (diproyeksikan ke kalender beneran, bukan data tanggal-spesifik), sedangkan "Tugas"/Todo List = `Task.deadline` (field yang MEMANG sudah tanggal spesifik "yyyy-MM-dd") yang persis sama dengan tanggal itu. Titik penanda di grid: **hijau (`Success`)** = ada Agenda di tanggal itu, **kuning/amber (`Warn`)** = ada Tugas bertenggat di tanggal itu — BUKAN biru seperti di gambar referensi, sengaja pakai 2 warna semantik yang SUDAH ADA di token tema (`Success`/`Warn`, lihat `ui/theme/Color.kt`) daripada menulis warna baru yang belum ada pasangan light/dark-nya.
+
+**3 pemangkasan sengaja dari gambar referensi (demi 1 file per ronde & minim risiko, semuanya bisa jadi ronde lanjutan kalau diminta):**
+1. Header global "RKR + ikon cari/notifikasi/profil" di gambar referensi TIDAK diduplikasi — tetap pakai `AppHeader` standar (judul "Jadwal" + subjudul) yang sudah dipakai semua layar lain, biar ronde ini **cuma menyentuh 1 file** (nol perubahan `MainActivity.kt` — call site `JadwalScreen(vm)` persis sama).
+2. Tombol "+" TETAP cuma buka `ScheduleEntryDialog` (tambah Agenda) seperti sebelumnya — belum ada jalur "tambah Tugas langsung dari layar ini" (dialog tambah Tugas penuh dengan sinkron-kalender/pengingat/pilih-Ruang-Kerja tetap di tab Tugas/`TaskScreen.kt`).
+3. Baris Tugas di "Agenda Mendatang" sengaja TIDAK bisa diketuk (belum ada layar edit Tugas yang bisa dibuka dari sini) — baris Agenda tetap bisa diketuk buat ubah (reuse `ScheduleEntryDialog`, konsisten dengan kartu "Agenda" biasa).
+
+**Komponen yang di-REUSE apa adanya (nol diubah):** `JadwalEntryRow`, `scheduleEntryMinutes`, `ScheduleEntryDialog` (semua di `CommonComponents.kt`) — pola tambah/ubah/hapus Agenda 100% sama persis seperti sebelumnya.
+
+**Verifikasi ekstra soal nama ikon** (setelah 2 kali kena bug compile beda jenis, visibilitas, bukan nama ikon — tapi tetap dicek telaten): `Icons.Default.TaskAlt`/`Icons.Default.CalendarToday`/`Icons.Outlined.RadioButtonUnchecked`/`Icons.Filled.CheckCircle` semuanya SUDAH terbukti dipakai di file lain project ini (`ProgressScreen.kt`/`BerandaDashboard.kt`/`TaskScreen.kt`) — risiko nama-ikon-salah minimal. `Icons.Default.ChevronLeft` BELUM pernah dipakai di proyek ini sebelumnya (pasangan `ChevronRight` yang sudah terbukti), dianggap aman (ikon dasar Material, bukan dari paket extended). Satu ikon yang TADINYA mau dipakai (`EventAvailable`, belum pernah dipakai di mana pun di proyek ini) SENGAJA DIGANTI ke `Icons.Default.CalendarToday` (sudah terbukti) buat menghilangkan risiko nama-ikon-tidak-ada sepenuhnya di satu titik yang sebenarnya tidak krusial (ikon "tidak ada" di kartu Agenda Mendatang kosong).
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih; dicek eksplisit AppViewModel/ScheduleEntry/Task semuanya tipe publik (nol modifier `internal`), jadi nol risiko kelas bug "public expose internal type" seperti 2 bug compile sebelumnya. **TETAP tidak ada compiler/emulator beneran** — status TIDAK DIUJI DI COMPILER, dan ini perubahan PALING BESAR satu-file dari seluruh engagement ini (kalender bulan dari nol) jadi layak diperhatikan ekstra kalau build gagal.
+
+**File yang berubah:** `ui/screens/JadwalScreen.kt` SAJA (ditulis ulang total).
+
+versionCode/versionName → 41/"2.2.55".
+
+## 23 November 2026 — companion-v2.2.54-20261123 (Kelompok B audit SOLID, item #8 — ISP pilot: `ProgressScreen.kt` nerima parameter sempit bukan `vm` utuh, TIDAK DIUJI DI COMPILER)
+
+**Lanjutan setelah William konfirmasi companion-v2.2.53 (scroll fix + 4 kartu Beranda) berhasil build, minta lanjut Kelompok B.** Item #8 di laporan audit (Lapisan 2 #1): 17 dari 19 layar nerima `vm: AppViewModel` mentah-mentah walau pemakaiannya variatif — 5 layar disebut eksplisit sebagai kandidat "ber-pemakaian-rendah" buat PILOT: `ChapterDetailScreen.kt`/`NotificationCenterScreen.kt`/`ProgressScreen.kt`/`SearchScreen.kt`/`TabCatatan.kt`. Arah audit: "ganti jadi 2-4 parameter lambda/state spesifik, MULAI dari layar ber-pemakaian-rendah dulu sebagai pilot — JANGAN langsung disapu ke semua 17 layar."
+
+**Kenapa `ProgressScreen.kt` yang dipilih duluan dari 5 kandidat itu:** dicek satu-satu, ini yang paling sederhana — badan fungsinya cuma baca 2 `StateFlow` (`vm.workspaces`, `vm.tasks`) lewat `collectAsStateWithLifecycle()`, NOL pemanggilan fungsi `vm.xxx()` apa pun, dan cuma **satu** call site di seluruh project (`MainActivity.kt`, `composable("progress")`) — risiko paling kecil buat jadi pola pertama sebelum 4 layar lain.
+
+**Yang dikerjakan:** `fun ProgressScreen(vm: AppViewModel)` → `fun ProgressScreen(workspacesFlow: StateFlow<List<Workspace>>, tasksFlow: StateFlow<List<Task>>)`. Nama parameter SENGAJA beda dari nama `val` lokal (`workspaces`/`tasks`) di baris bawahnya — biar nggak ada shadowing parameter-oleh-val-lokal bernama sama (valid di Kotlin, tapi belum ada preseden pola ini di file lain project, jadi dihindari biar gampang dibaca). Isi/logic badan fungsi SELEBIHNYA nol berubah. Call site `MainActivity.kt` ikut diubah: `ProgressScreen(vm)` → `ProgressScreen(vm.workspaces, vm.tasks)`.
+
+**Kenapa ini AMAN dari kelas bug yang sama seperti 2 kemarin (JsonFileStore.kt, EditorAiImageActions.kt):** dicek eksplisit — `AppViewModel` (class-nya), `Workspace`, `Task` (keduanya `data class` di `Entities.kt`) semuanya PUBLIC (default, nol modifier `internal`), dan `StateFlow`/`List` juga tipe publik dari library — jadi nol risiko "`public` menyebut tipe `internal`" kayak 2 bug sebelumnya. Signature baru ini murni public-ke-public, nggak ada visibility yang di-"turunkan" sama sekali.
+
+**Yang SENGAJA TIDAK disentuh ronde ini:** 4 layar kandidat lain (`ChapterDetailScreen.kt`/`NotificationCenterScreen.kt`/`SearchScreen.kt`/`TabCatatan.kt`) — nunggu konfirmasi build pilot ini dulu, baru lanjut satu-satu. Item #9 (interface tipis `LocalStorage`/`AppRepository`) BELUM dikerjakan sama sekali — laporan audit sendiri bilang ini "nunggu/bareng poin #8", sengaja dipisah ronde biar satu hal per ronde.
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih di kedua file; grep konfirmasi nol sisa pemanggilan `ProgressScreen(vm)` lama di seluruh project (cuma 1 call site, sudah diubah). **TETAP tidak ada compiler/emulator beneran** — status TIDAK DIUJI DI COMPILER.
+
+**File yang berubah:** `ui/screens/ProgressScreen.kt`, `MainActivity.kt`.
+
+versionCode/versionName → 40/"2.2.54".
+
+## 23 November 2026 — companion-v2.2.53-20261123 (UX: scroll daftar Ruang Kerja dipercepat/dihaluskan + 4 kartu Beranda dikecilin, TIDAK DIUJI DI COMPILER)
+
+**Laporan langsung William (bukan bagian audit SOLID, dua permintaan terpisah):**
+
+**1) Scroll daftar Ruang Kerja (mode List) "berhenti-berhenti"/nggak smooth, nggak bisa scroll panjang.** Root cause: tiap baris dibungkus `EntranceItem(idx)` (fade+slide-in dengan delay sampai 192ms + animasi 240ms, lihat `CommonComponents.kt`) yang pakai `remember` LOKAL ke composable item itu sendiri — begitu item ke-scroll KELUAR layar lalu balik lagi ke viewport, lazy list membuang & membuat ulang composable-nya, jadi animasinya PUTAR ULANG dari awal setiap kali. Itu yang kerasa sebagai "berhenti terus". **Fix:** `EntranceItem` dihapus dari daftar Ruang Kerja mode List (`WorkspaceListScreen.kt`) — kartu langsung tampil tanpa delay/animasi, DISAMAKAN dengan mode Grid yang dari awal memang sudah begitu (dan nggak pernah ada laporan lag di mode Grid). `EntranceItem` sendiri TIDAK dihapus dari `CommonComponents.kt` — masih dipakai `TaskScreen.kt`/`WorkspaceDetailScreen.kt`, SENGAJA tidak disentuh (bukan bagian laporan ini).
+
+**2) 4 kartu di Beranda dirasa kegedean, minta dikecilin — semuanya (William pilih semua pas ditanya):** kartu Progres (ring), 4 kotak Akses Cepat, kartu Ruang Kerja mode Grid, baris Ruang Kerja mode List. **Fix:** padding/ukuran ikon/ukuran font dikecilin proporsional di 4 tempat (`ProgressScreen.kt` — `CompletionRing` dapat parameter baru `size`/`stroke`/`fontSize`, SEMUA default ke nilai LAMA jadi tab Progres sendiri nol berubah; `BerandaDashboard.kt` — `ProgresRingRow` manggil `CompletionRing` dengan nilai lebih kecil + `AksesCepatItem`; `WorkspaceListScreen.kt` — `WorkspaceCardGrid` + `WorkspaceCard`). **CATATAN JUJUR:** angka-angka pengecilan ini tebakan terbaik yang proporsional, BUKAN diukur dari device beneran (sandbox ini nggak punya preview/emulator) — kalau hasilnya masih kurang kecil atau malah kebablasan, gampang disetel lagi, tinggal bilang bagian mana.
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih di ke-4 file. **TETAP tidak ada compiler/emulator beneran** — status TIDAK DIUJI DI COMPILER.
+
+**File yang berubah:** `ui/screens/ProgressScreen.kt`, `ui/screens/BerandaDashboard.kt`, `ui/screens/WorkspaceListScreen.kt`.
+
+versionCode/versionName → 39/"2.2.53".
+
+## 23 November 2026 — companion-v2.2.52-20261123 (FIX: gagal compile `EditorAiImageActions.kt` dari v2.2.51 — ROOT-CAUSE-CONFIRMED oleh build log asli William)
+
+**William build companion-v2.2.51-20261123 di AndroidIDE dan kirim log Gradle asli lagi** — `:app:compileDebugKotlin FAILED`, 4 error, semuanya di file baru `editor/controller/EditorAiImageActions.kt`:
+```
+'public' function exposes its 'internal' return type argument 'Block'.
+'public' function exposes its 'internal' parameter type 'BlockManager'.
+'public' function exposes its 'internal' parameter type 'Block'.
+'public' function exposes its 'internal' parameter type 'BlockManager'.
+```
+
+**Root cause:** ketiga fungsi baru (`focusedBlockSourceText`, `writeAiResultToBlock`, `appendImageMarkdownToFocusedBlock`) dideklarasikan `fun` polos (= public secara default), tapi menyebut `Block` (`internal sealed class`, editor/core/Block.kt) dan `BlockManager` (`internal class`, file yang sama) di parameter/return type-nya. Kotlin melarang deklarasi `public` menyebutkan tipe yang visibility-nya lebih tertutup (`internal`) di signature-nya — **kelas kesalahan yang SAMA** (level visibility ketinggalan pas kode dipindah ke permukaan/file baru) **dengan fix `JsonFileStore.kt` 22 Nov kemarin, tapi aturan Kotlin yang BEDA** (itu soal fungsi `inline` mengakses properti `private`; ini soal deklarasi `public` menyebut tipe `internal`). Pola yang sama juga berarti: setiap kali kode dipindah dari closure/method privat-dalam-kelas ke top-level function atau kelas baru, visibility-nya HARUS ikut diperiksa ulang secara eksplisit — bukan cuma disalin modifier lama (yang kemarin `private`, sekarang malah hilang jadi default-public) tanpa mengecek tipe-tipe yang disentuhnya.
+
+**Fix (1 file, `EditorAiImageActions.kt`):** ketiga fungsi jadi `internal fun` (bukan `fun` polos) — `internal` cukup (dipanggil cuma dari `NotebookEditor.kt` dalam modul `app` yang sama; `internal` di Kotlin berlaku SE-MODUL bukan se-package, jadi package `ui.components` tetap bisa memanggil fungsi `internal` dari package `editor.controller`), dan levelnya sekarang konsisten dengan `Block`/`BlockManager` yang disentuhnya.
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih; grep seluruh project konfirmasi nol deklarasi `fun` publik lain yang menyebut `Block`/`BlockManager` di signature-nya (pola yang sama tidak terulang di tempat lain). **BELUM diverifikasi oleh William lewat build ulang.**
+
+**File yang berubah:** `editor/controller/EditorAiImageActions.kt` saja.
+
+versionCode/versionName → 38/"2.2.52".
+
+## 23 November 2026 — companion-v2.2.51-20261123 (Kelompok B audit SOLID, item #2 — ekstrak logic AI-action+image-insert dari NotebookEditor.kt, TIDAK DIUJI DI COMPILER)
+
+**Lanjutan setelah William konfirmasi companion-v2.2.50 (split rotasi key/model GeminiService.kt) berhasil build.** Item #2 Kelompok B (Lapisan 3 #2 di laporan audit): `NotebookEditor.kt` (724 baris) — fungsi composable utamanya nyampur 5 hal (undo/redo, panggilan AI+error-toast, image-picker, derivasi status toolbar aktif, wiring layout). Arah audit: "keluarin logic AI-action+image-insert jadi fungsi/class biasa (non-Compose) yang nerima BlockManager+callback — pola sama kayak HistoryManager/BlockManager yang udah ada di package editor."
+
+**Yang dikerjakan:** logic baca-teks-blok-yang-fokus (dualitas `Block.Text.nativeState.text` vs `Block.Quote.state.toMarkdown()`) + tulis-balik hasil (AI atau markdown gambar) ke blok itu — dulu inline di closure `applyAIAction()`/`imagePicker` (NotebookEditor.kt) — pindah ke **3 fungsi top-level baru** di file baru **`editor/controller/EditorAiImageActions.kt`**: `focusedBlockSourceText()`, `writeAiResultToBlock()`, `appendImageMarkdownToFocusedBlock()`. `NotebookEditor.kt` sekarang tinggal wiring Compose (state `aiLoading`, Toast, `scope.launch`) yang manggil fungsi-fungsi itu. **Satu hal yang dijaga ketat, bukan sekadar copy-paste:** pola asli "ambil blok fokus SEKALI SAJA sebelum suspend (nunggu AI balas), pakai referensi `Block` yang SAMA buat nulis hasilnya setelah suspend selesai" — supaya hasil AI tetap nempel ke blok yang BENAR biarpun user sempat pindah fokus ke blok lain selagi nunggu AI — dipertahankan persis (fungsi `focusedBlockSourceText()` mengembalikan `Pair<Block, String>`, bukan dicari ulang lewat `blockManager.focusedBlock()` yang kedua kalinya).
+
+**Yang SENGAJA TIDAK disentuh ronde ini:** "derivasi status toolbar aktif" (duplikasi if/else NativeTextState-vs-RichTextState di badan `NotebookEditor()`, dekat baris `richActive`/`nativeActive`) — ini baca status FORMAT per-karakter yang harus reaktif tiap frame drag seleksi, beda sifat dari baca/tulis isi-blok yang cuma sekali jalan per aksi di atas, dan file ini sendiri sudah punya catatan panjang soal betapa sensitifnya bagian itu ke masalah performa (lihat komentar `EditorBlockList` soal kenapa dipisah v84) — tidak ikut dikerjakan item #2 ini, tetap di-skip sesuai cakupan audit (undo/redo & wiring layout juga tidak disentuh, itu bukan bagian dari "AI-action+image-insert").
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih di kedua file; grep konfirmasi nol sisa logic duplikat (`nativeState.setMarkdown`/`state.setMarkdown`/pemanggilan `focusedBlock()` kedua di `NotebookEditor.kt` sekarang cuma tersisa SATU, buat toolbar status yang memang sengaja tidak dipindah). **TETAP tidak ada compiler/emulator beneran** — status TIDAK DIUJI DI COMPILER.
+
+**File yang berubah:** `ui/components/NotebookEditor.kt`, `editor/controller/EditorAiImageActions.kt` (baru).
+
+versionCode/versionName → 37/"2.2.51".
+
+## 22 November 2026 — companion-v2.2.50-20261122 (Kelompok B audit SOLID, item #1 — pisah rotasi key/model dari GeminiService.kt, TIDAK DIUJI DI COMPILER)
+
+**Lanjutan setelah William konfirmasi companion-v2.2.49 (fix JsonFileStore.kt) berhasil build** — Kelompok A resmi SELESAI & stabil di device. Mulai Kelompok B (lihat project doc `claude/audit-solid-21nov2026.md`), yang direkomendasikan dikerjakan **1 file per ronde**, bukan disapu sekaligus kayak Kelompok A (item-itemnya lebih besar/berisiko).
+
+**Item #6 audit (split `GeminiService.kt`, 723 baris, nyampur 5 hal) dikerjakan SEBAGIAN ronde ini — sengaja, bukan kelupaan:** arah audit-nya ada dua — (a) "rotasi key/model jadi state holder sendiri", (b) "pisah transport dari business-logic kecilnya". **Cuma (a) yang dikerjakan ronde ini.** (b) ditunda jadi ronde terpisah karena fungsi error-mapping (`edgeFailure()`/`geminiError()`) dipakai silang oleh jalur edge-proxy DAN jalur langsung-ke-Gemini — pemisahannya lebih berisiko, butuh fokus sendiri, konsisten dengan rekomendasi audit sendiri soal "1 file per ronde" buat Kelompok B.
+
+**Yang dikerjakan:** properti/fungsi rotasi key BYOK (`allKeys`, `keyIdx`, `currentKey()`, `rotateKey()`) + rotasi model Gemini (`MODELS`, `modelIdx`, `currentModel()`, `rotateModel()`) — dulu `private` langsung di `GeminiService` — pindah ke kelas baru **`network/GeminiKeyModelRotation.kt`**. `GeminiService` tetap punya properti/fungsi dengan nama PERSIS SAMA, tinggal didelegasikan ke satu instance (`rotation`) — badan `call()`/`embed()`/`chatStream()` **tidak perlu diubah**, kecuali **satu titik**: `modelIdx = 0` di dalam `call()` diganti jadi `resetModel()` (fungsi baru), karena `modelIdx` di `GeminiKeyModelRotation` sekarang `val` dengan setter privat (bukan `var` bebas-assign) — perbaikan encapsulation kecil yang nempel gratis, nol ubahan perilaku (hasil akhirnya identik, cuma titik mana yang boleh mengubah state-nya yang sekarang lebih terkontrol). Constructor `GeminiService(context, overrideKey)` TIDAK berubah — 3 titik pemanggilan (`AiEngine.kt` ×2, `AiUsageDebugActivity.kt` ×1) nol perubahan.
+
+**Verifikasi:** script pengecekan kurung/brace tokenizer-aware lolos bersih di kedua file; grep konfirmasi nol sisa assignment `modelIdx = 0` langsung di kode aktif (cuma di komentar), dan nol file lain yang nyentuh internal `GeminiKeyModelRotation` selain `GeminiService.kt` sendiri. **TETAP tidak ada compiler/emulator beneran** — status TIDAK DIUJI DI COMPILER, sama kayak Kelompok A sebelum dikonfirmasi William.
+
+**File yang berubah:** `network/GeminiService.kt`, `network/GeminiKeyModelRotation.kt` (baru).
+
+versionCode/versionName → 36/"2.2.50".
+
+## 22 November 2026 — companion-v2.2.49-20261122 (FIX: gagal compile `JsonFileStore.kt` dari v2.2.48 — ROOT-CAUSE-CONFIRMED oleh build log asli William)
+
+**Beda penting dari hampir semua entri lain di changelog ini: ini BUKAN dugaan atau mitigasi defensif — William benar-benar nge-build `companion-v2.2.48-20261122` di AndroidIDE dan ngirim log build Gradle aslinya (`:app:assembleDebug`), dan log itu nunjukin error compile beneran, bukan simulasi/baca manual.** Ini pertama kalinya di seluruh histori project ini ada sinyal compiler sungguhan (bukan cuma script pengecekan kurung/brace saya).
+
+**Errornya:** `:app:compileDebugKotlin FAILED`, 8 error identik — "Public-API inline function cannot access non-public-API property" — semuanya nunjuk ke `data/db/JsonFileStore.kt` (file baru dari refactor Kelompok A kemarin), baris 46/49/57(×2)/61/62/64/67.
+
+**Root cause:** `JsonFileStore` kemarin ditulis sebagai `class JsonFileStore(private val dir: File, private val json: Json)` dengan method `load`/`save`/`loadMap` sebagai `inline fun <reified T>` TANPA modifier visibility (= public secara default, perlu buat `reified T` + supaya bisa dipanggil dari `LocalStorage.kt`). Kotlin MELARANG kombinasi ini: fungsi `inline` yang levelnya public/internal gak boleh menyentuh properti `private` di kelasnya sendiri, karena badan fungsi inline itu di-copy-paste ke titik pemanggilnya saat compile — kalau propertinya `private`, kode yang di-generate di `LocalStorage.kt` (di luar kelas ini) jadi coba akses sesuatu yang seharusnya gak boleh "dilihat" dari situ, dan compiler nolak. Ini KELOLOSAN saya kemarin: versi ASLI (sebelum dipecah) aman karena fungsi-fungsi ini DAN propertinya SAMA-SAMA `private` dalam satu kelas yang sama (`LocalStorage`) dan gak pernah dipanggil dari luar — begitu dipecah ke kelas `JsonFileStore` yang WAJIB dipanggil dari luar, level visibility fungsi & propertinya harus naik BARENGAN, dan saya cuma menaikkan levelnya fungsi, lupa propertinya.
+
+**Fix (1 file, `JsonFileStore.kt`):** `private val dir`/`private val json` di constructor → `internal val dir`/`internal val json`; ke-5 method (`writeAtomic`, `quarantineCorruptFile`, `load`, `save`, `loadMap`) → `internal fun`/`internal inline fun`. `internal` dipilih (bukan `@PublishedApi internal` yang jadi opsi lain buat kasus kayak gini) karena lebih simpel dan cukup di sini — seluruh isi kelas ini memang cuma dipakai `LocalStorage.kt` dalam modul yang sama, bukan API publik app, jadi `internal` di kedua sisi (fungsi & properti) legal dan pas.
+
+**Verifikasi:** grep ulang pastiin nggak ada sisa `private val dir`/`private val json` di kode aktif (cuma nongol di komentar penjelasan baru di file itu), plus script pengecekan kurung/brace tokenizer-aware lolos bersih. **BELUM diverifikasi oleh William lewat build ulang** — ini perbaikan langsung dari laporan error compiler ASLI-nya, jadi tingkat keyakinannya jauh lebih tinggi dari entri lain di changelog ini, tapi tetap perlu dikonfirmasi build-nya sukses di device.
+
+**File yang berubah:** `data/db/JsonFileStore.kt` saja (fix murni visibility modifier + komentar, nol ubahan logic/perilaku lain).
+
+versionCode/versionName → 35/"2.2.49".
+
+## 21-22 November 2026 — companion-v2.2.48-20261122 (Kelompok A audit SOLID — pecah file/kelas gemuk, nol ubahan perilaku, TIDAK DIUJI DI COMPILER)
+
+**Lanjutan dari audit SOLID menyeluruh (85 file) yang dikirim 21 Nov** (lihat project doc `claude/audit-solid-21nov2026.md` + catatan memori `audit-solid-21nov.md`) — William milih **"Kelompok A dulu di fix"**, yaitu 5 item tier termurah/teraman dari rencana rollout 3-tingkat (A/B/C) di laporan itu. Kelompok B (split GeminiService.kt, ekstraksi aksi-AI NotebookEditor.kt, dst.) dan Kelompok C (pecah AppViewModel.kt, `CrudStore<T>` generik, interface `BlockContent` buat editor) **BELUM dikerjakan** — nunggu Kelompok A ini dikonfirmasi jalan normal dulu di device sebelum lanjut.
+
+**Prinsip ronde ini: SEMUA perubahan murni STRUKTUR (pecah file/kelas gemuk jadi lebih kecil & fokus satu tanggung jawab), BUKAN ubah perilaku apa pun.** Tiap fungsi/composable yang dipindah DISALIN ISI-NYA APA ADANYA — satu-satunya yang berubah biasanya cuma visibility (`private`→`internal`) atau cara manggilnya (jadi lewat instance kelas baru, misal `fileStore.save(...)` gantiin `save(...)`).
+
+**5 refactor yang dikerjakan:**
+
+1. **`WorkspaceListScreen.kt` (1086→679 baris) pecah jadi dua file.** Semua composable dasbor Beranda (`BerandaDashboard`, `GreetingHeader`, `TodoHariIniSection`/`Row`, `ProgresRingRow`, `AksesCepatRow`/`Item`, `LanjutkanCard`, `MateriTerbaruSection`/`RowItem`, `JadwalHariIniSection`/`TimelineRow`, data class `MateriTerbaruRow`) pindah ke file baru **`BerandaDashboard.kt`** (package sama, `ui.screens`). `JadwalEntryRow`, `scheduleEntryMinutes`, dan `ScheduleEntryDialog` (dulu nebeng di bawah `WorkspaceListScreen.kt`, dipakai bareng `JadwalScreen.kt`) pindah ke **`ui/components/CommonComponents.kt`** — tempat yang lebih pas karena genuinely dipakai bersama 2 layar. `WorkspaceKamuHeader` (toggle Grid/List) SENGAJA TETAP tinggal di `WorkspaceListScreen.kt` karena dipanggil langsung dari badan layar itu sendiri, bukan dari dalam dasbor. `JadwalScreen.kt` sendiri **tidak perlu diubah sama sekali** (sudah `import ui.components.*`, jadi otomatis kebaca).
+2. **`MainActivity.kt`** — blok render dialog level-root (draftEditTarget/draftMatch/chapterPicker/newChapterPrompt, ~125 baris) diekstrak jadi composable terpisah `AppRootDialogs(vm)` di file yang sama. `RuangKerjaApp` sekarang murni ngatur drawer+NavHost+bottom-nav.
+3. **`LocalStorage.kt` → kelas baru `JsonFileStore`** (file baru `data/db/JsonFileStore.kt`). Helper I/O mentah (`writeAtomic`, `quarantineCorruptFile`, `load`, `save`, `loadMap`) pindah ke sana; `LocalStorage` sekarang cuma fokus aturan bisnis per-entity. **Satu hal yang BUKAN sekadar copy-paste:** karena `coreJob`/`heavyJob` (keduanya `ioScope.async {...}`, langsung jalan saat properti diinisialisasi) manggil `fileStore.load(...)`, properti `fileStore` WAJIB dideklarasikan SEBELUM `ioScope`/`coreJob`/`heavyJob` di urutan teks file (properti Kotlin diinisialisasi berurutan) — kalau tidak, ada risiko race construction (coroutine sempat jalan sebelum `fileStore` siap). Sudah ditaruh di urutan yang benar (lihat komentar `[PENTING]` di file itu). Trio CRUD per-entity **tidak disentuh** (itu scope Kelompok C).
+4. **`ReportPdfBuilder.kt` — DRY fix kutipan blockquote.** Dua baris yang sebelumnya diketik ulang inline (`line.trim().removePrefix(">").trim()` dkk) sekarang manggil fungsi bersama baru `stripQuotePrefix()` di `util/MarkdownLines.kt`. **Catatan penting:** ini **BUKAN** reuse dari `stripQuotePrefix` yang udah ada di `editor/controller/BlockManager.kt` — pas dicek ulang teliti, punya `BlockManager` ternyata sedikit beda aturan whitespace-nya (cuma buang satu spasi setelah `>`, bukan trim penuh), dan `BlockManager.kt` itu file yang baru dapet hotfix sensitif soal crash Materi (v2.2.47) — jadi SENGAJA dibuat fungsi baru terpisah di `util/`, bukan disatuin, biar nggak ikut ubah perilaku parsing editor yang baru aja distabilkan.
+5. **`AiEngine.kt` → kelas baru `AiSettingsStore`** (file baru `network/AiSettingsStore.kt`). Logic SharedPreferences BYOK (`advancedEnabled`, `savedCustomConfig`, `saveCustomConfig`, `clearCustomConfig`, `chatThinkingLevel`) pindah ke sana. `AiEngine` tetap ekspos properti/fungsi publik dengan nama & signature PERSIS SAMA (cuma didelegasikan ke `settingsStore`) — jadi `SettingsScreen.kt`/`AppViewModel.kt` (yang manggil lewat `vm.ai.xxx`) **tidak perlu diubah sama sekali**.
+
+**Verifikasi (TETAP tanpa compiler/emulator, sandbox ini nggak punya Android SDK/Gradle):** dibaca manual tiap file yang disentuh, DAN kali ini pengecekan kurung/brace pakai script Python yang lebih teliti dari ronde-ronde sebelumnya — bukan cuma hitung jumlah karakter `(`/`)`/`{`/`}`/`[`/`]` mentah (gampang salah-alarm di file sepadat ini yang banyak komentar prosa panjang berbahasa Indonesia pakai tanda kurung bebas), tapi scanner yang paham komentar `//`/`/* */` dan string literal, jadi nge-cek kurung di KODE-nya doang. Semua 10 file yang disentuh/baru lolos bersih. Tetap **tidak ada jaminan compile beneran** — baru kebukti kalau William build di AndroidIDE.
+
+**File yang berubah:** `WorkspaceListScreen.kt`, `BerandaDashboard.kt` (baru), `ui/components/CommonComponents.kt`, `MainActivity.kt`, `data/db/LocalStorage.kt`, `data/db/JsonFileStore.kt` (baru), `util/MarkdownLines.kt`, `report/ReportPdfBuilder.kt`, `network/AiEngine.kt`, `network/AiSettingsStore.kt` (baru).
+
+versionCode/versionName → 34/"2.2.48".
+
+## 20 November 2026 — companion-v2.2.47-20261120 (MITIGASI DEFENSIF materi tertentu force-close pas dibuka — BELUM root-cause-confirmed)
+
+**Laporan BARU dari William, terpisah dari investigasi icon-launch-crash v2.2.46 di atas:** (1) setelah uninstall+install ulang, app sempat normal lagi; (2) TAPI buka salah satu Materi spesifik bikin force-close ("materinya nggak bisa dibuka") — dugaan awal William: "pengelola data lokal nya yang ngasih data dengan batch besar." Materi itu sudah diekspor+dihapus dari cloud & lokal, tapi masih "FC kadang" setelahnya.
+
+**Materi yang crash itu di-share ke saya (file export `.md`-nya) — 1 artikel berita ~2.950 karakter, isinya: judul `#`, 3 baris metadata **bold**, subjudul `##`, beberapa paragraf, **satu baris kutipan blockquote (`> "..."`)**, dan baris tag **bold** di akhir. Diaudit alurnya dari nol, BUKAN langsung nebak "data batch":**
+
+1. Materi dibuka lewat `TabMateri.kt` → `vm.openEditor(...)` → `NotebookEditorScreen` → `NotebookEditor(initialContent = mat.content, ...)` → `parseBlocks(initialContent)` (`BlockManager.kt`). **Bukan soal volume/batch data** — ini satu Materi ~3KB, bukan daftar besar, dan fungsi `allChaptersOnce`/`allMaterialsOnce` (v2.2.44, sempat dicurigai di v2.2.46) cuma dibaca pas Beranda, bukan pas buka Materi — jalurnya beda sama sekali.
+2. Isi persis Materi itu disimulasikan (ditulis ulang logicnya di Python, dijalankan terhadap isi file export asli — bukan nebak manual) lewat parser markdown milik kita sendiri (`MarkdownStyleCodec.kt`/`NativeTextState.kt`, yang nangani heading # ## + bold **teks**): **AMAN, nol exception, semua rentang heading/bold valid.** Jalur ini BUKAN penyebabnya.
+3. Satu titik yang TIDAK bisa diverifikasi dengan cara sama: baris blockquote (`> "Jensen melakukan..."`) itu diproses lewat `Block.Quote` → `RichTextState().setMarkdown(...)` — API dari **library pihak luar** (`com.mohamedrejeb.richeditor:richeditor-compose:1.0.0-rc14`), source-nya nggak ada di project ini buat diaudit baris-per-baris kayak kode sendiri. Petunjuk tidak langsung yang mengarah ke sini (lihat catatan lama di `Block.kt`): fitur "Kotak Contoh" (blockquote) SELAMA INI cuma pernah kebagian isi pendek & terkontrol dari toolbar (`insertQuoteAtCursor()` selalu mulai dari placeholder "Contoh: ") — **blockquote panjang & bebas hasil impor URL (kayak kutipan Musk di artikel ini) adalah jalur yang belum pernah "teruji" lewat API ini sebelumnya.**
+
+**INI BUKAN PERBAIKAN ROOT-CAUSE-CONFIRMED — belum ada stack trace crash asli dari device (masih sama seperti v2.2.46, Log App/LogWire belum berhasil diaktifkan).** Tapi ini satu-satunya titik di seluruh alur buka-Materi yang (a) memproses teks BEBAS dari materinya sendiri DAN (b) lewat kode pihak luar yang nggak bisa diperiksa — jadi kandidat paling masuk akal yang tersisa setelah semua jalur milik sendiri dibuktikan aman.
+
+**Diperbaiki (1 file, `BlockManager.kt`, fungsi `parseBlocks()`):** pembuatan `Block.Quote` dibungkus try-catch. Kalau `RichTextState.setMarkdown()` throw APAPUN, baris blockquote itu jatuh jadi `Block.Text` biasa (prefix `"> "` ikut terbawa apa adanya per baris — **data tetap utuh**, cuma kehilangan tampilan kotak kutipannya) — **daripada bikin seluruh app force-close pas Materi itu dibuka.** Konsisten & aman dipakai ulang: kalau materinya disimpan lagi lalu dibuka lagi, hasilnya tetap sama (bukan crash-loop).
+
+**Pertanyaan balik buat William (penting, nentuin apa masih ada masalah lain):**
+1. "Masih FC kadang" setelah hapus Materi itu — itu force-close pas BUKA MATERI LAIN (ada Materi lain yang juga punya kutipan/blockquote panjang hasil impor?), atau force-close pas BUKA APLIKASI dari ICON (issue v2.2.46 yang terpisah, belum tentu beres)? Dua hal ini kemungkinan BUKAN bug yang sama.
+2. Kalau nemu lagi Materi yang force-close pas dibuka, tolong jangan dihapus dulu — export aja (tombol share pas mode pilih) terus kirim ke sini, biar bisa dicek beneran dulu baris mana yang bikin crash, bukan nebak lagi.
+3. Pertanyaan v2.2.46 yang belum terjawab TETAP ditunggu: isi error "Hasil Build" jam 18:40:54, dan progress toggle "Enable LogWire"/tab "Log App".
+
+versionCode/versionName → 33/"2.2.47". Verifikasi masih statis (simulasi Python terhadap isi Materi asli + baca ulang manual + brace/paren-balance) — sandbox tetap nggak punya Android SDK/Gradle/emulator/richeditor-compose source buat tes beneran.
+
+## 20 November 2026 — companion-v2.2.46-20261120 (MITIGASI DEFENSIF app nggak bisa dibuka — BELUM root-cause-confirmed)
+
+**Lanjutan laporan William setelah pasang v2.2.45: app nggak bisa dibuka dari ICON (nyangkut lama di splash screen lalu force-close TANPA pesan error sama sekali — "kayak ngumpulin data besar dalam satu waktu dan force close karena kelebihan beban"), TAPI sukses dibuka lewat tombol Run di AndroidIDE (nggak ada splash, layar gelap sebentar, lebih cepat).**
+
+**INI BUKAN PERBAIKAN ROOT-CAUSE-CONFIRMED.** Log yang dikirim William (19 Nov, tab "Log IDE") sudah dicek — isinya cuma log operasional Gradle/editor AndroidIDE sendiri (project init, build, buka file), SAMA SEKALI tidak ada stack trace/exception dari aplikasinya sendiri. Dari log itu ketemu 1 temuan terpisah yang masih perlu diklarifikasi: William sempat mengedit `AndroidManifest.xml` sendiri (18:02) lalu ada SATU build `:app:assembleDebug` yang GAGAL (`Failed to run`, 18:40:54) — belum jelas apakah edit itu penyebabnya atau tidak terkait. Belum dapat log yang benar (tab "Log App", perlu toggle "Enable LogWire" terpisah dari toggle "IDE logs" yang sudah dicoba) buat lihat stack trace force-close-nya langsung.
+
+**Yang dikerjakan (1 file, `WorkspaceListScreen.kt`) — mitigasi berdasarkan dugaan yang masuk akal, BUKAN tebakan acak:** komputasi `materiTerbaru` (section "Materi Terbaru", fitur BARU v2.2.44 — nyortir SEMUA `allMaterials` LINTAS-WORKSPACE, beda dari `materials` biasa yang ke-scope 1 workspace) tadinya dihitung LANGSUNG di body `@Composable` lewat `remember{}` — jalan di MAIN THREAD, tiap Beranda pertama kali dirender. Kalau data materi William sudah menumpuk banyak (sudah dipakai berbulan-bulan), ini kerjaan yang lumayan berat — cocok dengan deskripsi gejala "ngumpulin data besar sekaligus", dan cocok juga dengan kenapa lewat Run AndroidIDE (kemungkinan device lebih longgar resource-nya saat itu) bisa lolos sedangkan lewat cold-start dari icon (bersaing resource sama app lain yang sedang jalan) tidak. Dipindah ke `LaunchedEffect` + `Dispatchers.Default` (coroutine background, bukan main thread) — hasil akhirnya identik, cuma telat sepersekian detik ditampilkan, TIDAK ADA risiko regresi dari perubahan ini walau ternyata ini bukan akar masalah sebenarnya.
+
+**TOLONG, sebelum ronde berikutnya:**
+1. Apa yang diubah di `AndroidManifest.xml` (18:02)? Ada hubungannya dengan investigasi ini atau coba-coba hal lain?
+2. Build `:app:assembleDebug` yang gagal (18:40:54) itu — pesan error compile-nya apa (cek tab "Hasil Build")?
+3. Kalau sempat, nyalain toggle "Enable LogWire" (terpisah dari "IDE logs switch" yang kemarin), reproduksi force-close dari icon lagi, kirim isi tab **"Log App"** (bukan "Log IDE") — itu yang beneran punya stack trace aplikasinya.
+
+versionCode/versionName → 32/"2.2.46". Verifikasi masih statis.
+
+## 19 November 2026 — companion-v2.2.45-20261119 (HOTFIX nav bawah nutupin layar)
+
+**HOTFIX — William lapor setelah pasang v2.2.44: "Layar utama nutupin bottom menu beranda."** Akar masalah ketemu & dikonfirmASI tanpa perlu nebak-nebak device, karena penyebabnya sudah ditulis sendiri sebagai risiko belum teruji di CHANGELOG v2.2.44 poin 5: `Modifier.height(64.dp)` yang ditempel ke `NavigationBar` (`MainActivity.kt`) buat "bikin jadi sedikit lebih kecil".
+
+**Kenapa itu penyebabnya:** `NavigationBar` bawaan Material3 nge-reserve ruang buat system navigation/gesture bar lewat `windowInsetsPadding()` DI DALAM `Row`-nya sendiri, sebelum konten ikon+label — jadi tinggi TOTAL yang dia butuhin sebenarnya = tinggi konten (ikon+label, minimal 80dp hardcoded di Material3, tidak ada parameter publik buat override) DITAMBAH tinggi inset system bar (beda-beda per device/mode navigasi, bisa >64dp sendirian di navigasi 3-tombol). `Modifier.height(64.dp)` yang ditempel ke `Surface` terluarnya numpuk konten+inset itu jadi dipaksa muat di satu angka tetap 64dp — di device yang insetnya saja sudah lebih dari 64dp, ruang yang tersisa buat ikon+label habis kesedot inset, sementara `Scaffold` induk (`RuangKerjaApp`) sudah kadung mengukur "tinggi NavigationBar" = 64dp itu buat menentukan padding bawah `NavHost` — mismatch ini yang kebaca sebagai konten Beranda "nutupin" bottom bar.
+
+**Diperbaiki (1 file, `MainActivity.kt`):** `Modifier.height(64.dp)` dibuang, `NavigationBar` balik ke tinggi otomatis Material3 (sudah terbukti aman di seluruh histori proyek ini — nol laporan masalah serupa sebelum baris itu ditambahkan 18 Nov). Ikon 20dp & label 11sp (dua perubahan "sedikit lebih kecil" yang lain dari v2.2.44) TETAP DIBIARIN — keduanya murni ukuran konten di dalam Row, tidak menyentuh perhitungan inset, jadi bukan sumber masalah ini.
+
+**Konsekuensi:** bottom nav balik sedikit lebih tinggi dari target 64dp semula (kembali ke ~80dp + inset bawaan Material3). Material3 tidak punya cara resmi untuk mengecilkan `NavigationBar` di bawah 80dp tanpa membangun bottom bar sendiri dari nol (bukan `NavigationBar` bawaan) — kalau "sedikit lebih kecil" masih jadi prioritas setelah hotfix ini terkonfirmasi beres, itu ronde terpisah, bukan nambal angka `.height()` lagi.
+
+**Verifikasi masih statis** (brace/paren-balance + baca ulang manual blok yang diubah) — sandbox ini tetap tidak punya Android SDK/Gradle/emulator/device fisik. Mohon konfirmasi setelah dipasang: (1) bottom nav Beranda/Aktivitas/Jadwal sudah tidak ketutup/ketimpa konten lagi, (2) label 3 tab (terutama "Aktivitas") tidak kepotong di tinggi barunya.
+
 ## 19 November 2026 — companion-v2.2.44-20261119 (Redesain nav + Beranda tahap 2, fitur Favorit)
 
 **Redesain lanjutan — bukan hotfix. Setelah v2.2.43 dikonfirmasi BERHASIL benerin force-close v2.2.42, William minta UI RKR dipoles pakai skill desain UI/UX ("UI RKR tuh sedikit kuno"), dikasih 2 gambar referensi, lalu lewat beberapa ronde tanya-jawab dipastikan Gambar 2 (yang lebih baru) jadi arah final — BUKAN Gambar 1 yang jadi dasar redesain Beranda v2.2.42/43. Scope: seluruh app bertahap, mulai dari nav bawah + Beranda, langsung ke kode (tanpa mockup/preview dulu).**

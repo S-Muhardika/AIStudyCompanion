@@ -31,6 +31,8 @@ import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.viewmodel.AppViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Tombol ikon header — POLOS (cuma ikon, tanpa kotak/border), biar Beranda gak numpuk
  *  "kotak" di mana-mana. [UBAH, 18-19 Nov] Dulu dipanggil 4x (Menu/Cari/Grid/Pengaturan) di
@@ -69,15 +71,34 @@ fun WorkspaceListScreen(
     // JUGA buat resolve nama Bab/Ruang-Kerja induk tiap Materi Terbaru (materiTerbaru di bawah).
     val allChapters by vm.allChapters.collectAsStateWithLifecycle()
     val allMaterials by vm.allMaterials.collectAsStateWithLifecycle()
-    val materiTerbaru = remember(allMaterials, allChapters, workspaces) {
-        val chById = allChapters.associateBy { it.id }
-        val wsById = workspaces.associateBy { it.id }
-        allMaterials.sortedByDescending { it.updatedAt }.take(5).mapNotNull { m ->
-            // mapNotNull — materi yang Bab/Ruang-Kerja induknya gak ketemu (data gak konsisten,
-            // harusnya gak mungkin tapi gagal AMAN kalau terjadi) DILEWATI, bukan nge-crash.
-            val ch = chById[m.chapterId] ?: return@mapNotNull null
-            val ws = wsById[ch.workspaceId] ?: return@mapNotNull null
-            MateriTerbaruRow(m, ch.name, ws.name)
+    // [FIX, 20 Nov — laporan William: app nggak bisa dibuka dari icon (nyangkut lama di splash
+    // lalu force-close TANPA pesan error, tapi sukses kalau dibuka lewat tombol Run AndroidIDE)
+    // SETELAH pasang v2.2.44/45] BELUM ROOT-CAUSE-CONFIRMED — belum ada stack trace logcat asli
+    // (log yang dikirim 19 Nov cuma tab "Log IDE", isinya operasional Gradle/editor doang, bukan
+    // output app-nya sendiri). Ini mitigasi DEFENSIF berdasarkan dugaan masuk akal, pola sama
+    // kayak hotfix v2.2.43 (defensif dulu, root-cause nunggu bukti): `materiTerbaru` di bawah ini
+    // dulu dihitung LANGSUNG di body @Composable lewat remember{} — jalan di MAIN THREAD, nyortir
+    // SEMUA `allMaterials` LINTAS-WORKSPACE (data baru v2.2.44, beda dari `materials` biasa yang
+    // ke-scope 1 workspace) tiap kali Beranda pertama kali dirender. Kalau data materi William
+    // sudah banyak menumpuk (sudah dipakai berbulan-bulan), ini kerjaan yang lumayan — cocok sama
+    // gejala "kayak ngumpulin data besar sekaligus" yang dia laporkan, DAN cocok sama kenapa lewat
+    // Run AndroidIDE (device lebih longgar resource-nya saat itu) bisa lolos sedangkan lewat icon
+    // (start dingin biasa, RAM/CPU lebih berebut sama app lain) nggak. Dipindah ke LaunchedEffect
+    // + Dispatchers.Default (coroutine background, BUKAN main thread) di bawah — kalaupun ini
+    // BUKAN akar masalah sebenarnya, perubahan ini aman (hasil akhirnya identik, cuma telat
+    // sepersekian detik) dan tetap pantas dilakukan buat jaga-jaga ke depan.
+    var materiTerbaru by remember { mutableStateOf<List<MateriTerbaruRow>>(emptyList()) }
+    LaunchedEffect(allMaterials, allChapters, workspaces) {
+        materiTerbaru = withContext(Dispatchers.Default) {
+            val chById = allChapters.associateBy { it.id }
+            val wsById = workspaces.associateBy { it.id }
+            allMaterials.sortedByDescending { it.updatedAt }.take(5).mapNotNull { m ->
+                // mapNotNull — materi yang Bab/Ruang-Kerja induknya gak ketemu (data gak konsisten,
+                // harusnya gak mungkin tapi gagal AMAN kalau terjadi) DILEWATI, bukan nge-crash.
+                val ch = chById[m.chapterId] ?: return@mapNotNull null
+                val ws = wsById[ch.workspaceId] ?: return@mapNotNull null
+                MateriTerbaruRow(m, ch.name, ws.name)
+            }
         }
     }
     val doneTasks = tasks.count { it.status == 2 }
@@ -217,6 +238,13 @@ fun WorkspaceListScreen(
                         // dari Ruang Kerja), EmptyView jadi item PALING BAWAH, bukan satu-satunya isi.
                         LazyColumn(
                             Modifier.fillMaxSize(),
+                            // [DIKEMBALIKAN, 26 Nov] 96dp = jarak aman biar baris/kartu TERAKHIR gak
+                            // ketutup tombol "+" ngambang (FAB 56dp + jarak bawah 20dp = 76dp area
+                            // FAB, +20dp buffer). Sempat dikecilin ke 76dp (v2.2.56) buat ngejar
+                            // "ruang hitam" di bawah Beranda — ternyata NOL efek, karena ruang itu
+                            // BUKAN dari angka ini; sumber aslinya inset bar-sistem yang kehitung
+                            // dobel (lihat catatan FIX 26 Nov di MainActivity.kt, NavHost). Makanya
+                            // dikembalikan ke nilai semula, sama persis dengan 5 layar lain ber-FAB.
                             contentPadding = PaddingValues(Spacing.lg, Spacing.sm, Spacing.lg, 96.dp),
                             verticalArrangement = Arrangement.spacedBy(Spacing.lg)
                         ) {
@@ -299,8 +327,25 @@ fun WorkspaceListScreen(
                                 WorkspaceKamuHeader(layoutGrid) { vm.toggleLayoutGrid() }
                                 Spacer(Modifier.height(Spacing.sm))
                             }
-                            itemsIndexed(workspaces, key = { _, it -> it.id }) { idx, ws ->
-                                EntranceItem(idx) { WorkspaceCard(ws, vm, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws }) }
+                            // [FIX, 23 Nov — laporan William: scroll daftar Ruang Kerja (mode List)
+                            // "berhenti-berhenti"/nggak smooth] Dulu tiap item dibungkus
+                            // EntranceItem(idx) (fade+slide-in, delay sampai 192ms+animasi 240ms —
+                            // lihat CommonComponents.kt). EntranceItem pakai `remember` LOKAL ke
+                            // composable itemnya sendiri — begitu item ke-scroll KELUAR layar lalu
+                            // balik lagi ke dalam viewport (lazy list membuang & membuat ulang
+                            // composable di luar jendela tampilnya), animasinya PUTAR ULANG dari
+                            // awal. Jadi makin banyak/makin sering di-scroll, makin sering tiap
+                            // item "nongol belakangan" alih-alih langsung kelihatan — itu yang
+                            // kerasa sebagai "berhenti terus, nggak smooth". Mode Grid (lihat
+                            // WorkspaceCardGrid di atas) TIDAK PERNAH pakai EntranceItem sama
+                            // sekali — nggak ada laporan serupa dari mode itu — jadi mode List di
+                            // sini SEKARANG DISAMAKAN: EntranceItem dihapus, kartu langsung tampil
+                            // tanpa delay/animasi, sama seperti mode Grid. EntranceItem sendiri
+                            // TIDAK dihapus dari CommonComponents.kt (masih dipakai TaskScreen.kt
+                            // & WorkspaceDetailScreen.kt — SENGAJA tidak disentuh, bukan bagian
+                            // dari laporan ini).
+                            items(workspaces, key = { it.id }) { ws ->
+                                WorkspaceCard(ws, vm, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws })
                             }
                         }
                     }
@@ -312,6 +357,10 @@ fun WorkspaceListScreen(
             // antar halaman FAB-nya kelihatan "loncat" karena dia ikut kebawa animasi slide
             // layar — bukan animasi khusus yang dipasang ke FAB itu sendiri. Sekarang buka
             // menu 2 pilihan (Draft/Ruang Kerja) dulu — tampilan FAB-nya sendiri TETAP sama.
+            // [DIKEMBALIKAN, 26 Nov] Sempat dibungkus `if (!fabFitsInline)` (v2.2.58, FAB inline di
+            // bawah daftar kalau konten pendek) — dibuang lagi: dibangun di atas diagnosis "ruang
+            // hitam = konten pendek" yang SALAH. Sumber aslinya inset bar-sistem dobel (lihat
+            // MainActivity.kt, NavHost). FAB balik ke perilaku asli: selalu ngambang di pojok.
             Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 20.dp, end = 16.dp)) {
                 FloatingActionButton(
                     onClick = { fabMenuOpen = true },
@@ -415,7 +464,7 @@ fun WorkspaceListScreen(
 
     // [DIPINDAH, 19 Okt] newChapterPrompt ("Muncul abis user mutusin draft perlu Bab BARU, baik
     // dari alur otomatis draftMatch maupun pemindahan manual di atas — field nama udah keisi
-    // SARAN dari generateChapterName(), util/ChapterNamer.kt") ikut pindah ke MainActivity.kt
+    // SARAN dari generateChapterName(), util/DraftNaming.kt") ikut pindah ke MainActivity.kt
     // bareng draftMatch/chapterPicker — alasan sama persis: dia lanjutan chapterPicker ("+ Buat
     // Bab Baru"), jadi harus kebaca juga walau trigger-nya dari luar Beranda.
 
@@ -554,6 +603,8 @@ private fun workspaceMenuActions(ws: Workspace, vm: AppViewModel, onRename: () -
             }
         }),
         CardMenuAction(if (ws.pinned) "Lepas Pin" else "Pin ke atas", Icons.Outlined.PushPin, onClick = { vm.toggleWorkspacePin(ws) }),
+        // [BARU, 27 Nov — Favorit gak bisa di-set dari mana pun, layar Favorit selalu kosong]
+        CardMenuAction(if (ws.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (ws.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = { vm.toggleFavoriteWorkspace(ws) }),
         CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
     )
 }
@@ -567,29 +618,31 @@ private fun WorkspaceCardGrid(ws: Workspace, vm: AppViewModel, onOpen: (String) 
     // TANPA fill/background (bukan AppCard), tapi dikasih outline 1dp tipis biar tetep
     // ada batas antar tile — kalau polos tanpa apa-apa, di grid malah lebih parah nggak
     // kelihatan batasnya dibanding mode list (nggak ada garis pemisah natural kayak divider).
+    // [UBAH, 23 Nov — laporan William: kartu Ruang Kerja mode Grid kegedean] Padding/ikon/teks
+    // dikecilin proporsional. [CATATAN JUJUR] tebakan terbaik, belum diukur di device beneran.
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.card))
             .border(1.dp, AppBorder.copy(alpha = 0.5f), RoundedCornerShape(Radius.card))
             .combinedClickable(onClick = { onOpen(ws.id) }, onLongClick = { menuExpanded = true })
-            .padding(12.dp)
+            .padding(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(30.dp))
+            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(24.dp))
             CardOverflowMenu(
                 expanded = menuExpanded,
                 onExpandedChange = { menuExpanded = it },
                 actions = workspaceMenuActions(ws, vm, onRename, onDelete)
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (ws.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(10.dp))
-            Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (ws.description.isNotBlank()) {
-            Text(ws.description, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            Text(ws.description, color = AppTextMuted, fontSize = 11.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -603,21 +656,23 @@ private fun WorkspaceCard(ws: Workspace, vm: AppViewModel, onOpen: (String) -> U
     // TANPA AppCard, tapi dikasih garis pembatas tipis di bawah tiap baris — pas dicoba
     // ternyata tanpa itu beneran nggak kerasa ada batas antar item (apalagi di mode terang,
     // AppBgCard cuma beda dikit banget dari AppBg).
+    // [UBAH, 23 Nov — laporan William: baris Ruang Kerja mode List kegedean] Padding/ikon/teks
+    // dikecilin proporsional. [CATATAN JUJUR] tebakan terbaik, belum diukur di device beneran.
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = { onOpen(ws.id) }, onLongClick = { menuExpanded = true })
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(26.dp))
+            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (ws.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(12.dp))
-                    Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
+                    if (ws.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(11.dp))
+                    Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
                 }
-                if (ws.description.isNotBlank()) Text(ws.description, color = AppTextMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 1.dp))
+                if (ws.description.isNotBlank()) Text(ws.description, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 1.dp))
             }
             CardOverflowMenu(
                 expanded = menuExpanded,
@@ -629,174 +684,20 @@ private fun WorkspaceCard(ws: Workspace, vm: AppViewModel, onOpen: (String) -> U
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════════════════
-// [BARU, 16 Nov — redesain Beranda] Dasbor baru: Progres (reuse CompletionRing dari
-// ProgressScreen.kt — diubah `internal`, lihat catatan di sana), Akses Cepat (Workspace→buka
-// pencarian, AI→lanjut ke bab terakhir dibuka), "Lanjutkan" (bab terakhir dibuka), dan "Jadwal
-// Hari Ini" (ScheduleEntry BARU + Task yang deadline-nya hari ini, digabung satu daftar).
-//
-// Desain referensi William (board "RKR Ruang Kerja Ringkas") dipakai buat STRUKTUR dasbornya
-// (ring+akses cepat+kartu lanjut+jadwal), TAPI semua teks berbau "belajar" diganti jadi netral
-// sesuai instruksi eksplisit William ("RKR bukan aplikasi belajar") — makanya judul-judul di
-// bawah cuma "Progres"/"Lanjutkan", bukan "Progres Belajar"/"Lanjutkan Belajar" kayak referensi
-// aslinya. Kalender & Catatan di desain referensi SENGAJA tidak diikutin (dikonfirmasi William:
-// "itu cuma kesalahan desain", Catatan udah ada di dalam Bab/Workspace).
-// ═══════════════════════════════════════════════════════════════════════════════════════════
-
-// [UBAH TOTAL, 18-19 Nov — redesain Beranda tahap 2, Gambar 2] Urutan section BARU: salam+
-// tagline → Progres (TETAP, lihat alasan di AktivitasScreen.kt kenapa Aktivitas jadi placeholder
-// kosong) → Todo Hari Ini (checklist Task INTERAKTIF, BARU — dulu Task hari-ini cuma ditampilin
-// statis digabung ke Jadwal Hari Ini, sekarang dipisah + bisa dicentang langsung) → Akses Cepat
-// (BARU: Draft/Favorit/Kalender/Todo List, ganti Workspace/AI versi lama — lihat AksesCepatRow)
-// → Lanjutkan (TETAP, nol ubahan) → Materi Terbaru (BARU, lintas-workspace) → Jadwal Hari Ini
-// (gaya TIMELINE, SEKARANG murni ScheduleEntry — tugas hari-ini udah pindah ke Todo Hari Ini).
-@Composable
-private fun BerandaDashboard(
-    greeting: String,
-    doneTasks: Int,
-    activeTasks: Int,
-    completionRatio: Float,
-    lastChapterCard: Pair<Chapter, Workspace>?,
-    tasks: List<Task>,
-    tasksToday: List<Task>,
-    todayScheduleEntries: List<ScheduleEntry>,
-    materiTerbaru: List<MateriTerbaruRow>,
-    onOpenChapter: (String) -> Unit,
-    onToggleTask: (Task) -> Unit,
-    onOpenDraft: () -> Unit,
-    onOpenFavorit: () -> Unit,
-    onOpenSchedule: () -> Unit,
-    onOpenTasks: () -> Unit,
-    onAddSchedule: () -> Unit,
-    onEditSchedule: (ScheduleEntry) -> Unit
-) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
-        GreetingHeader(greeting)
-        ProgresRingRow(doneTasks, activeTasks, completionRatio)
-        TodoHariIniSection(tasksToday, onToggleTask)
-        AksesCepatRow(onOpenDraft, onOpenFavorit, onOpenSchedule, onOpenTasks)
-        lastChapterCard?.let { (ch, ws) -> LanjutkanCard(ch, ws, tasks) { onOpenChapter(ch.id) } }
-        MateriTerbaruSection(materiTerbaru, onOpenChapter)
-        JadwalHariIniSection(todayScheduleEntries, onAddSchedule, onEditSchedule)
-    }
-}
-
-/** Baris data materi terbaru LINTAS workspace (BARU, 18-19 Nov) — nama Bab/Ruang-Kerja induk
- *  SUDAH diresolve sebelum sampai sini (lihat `materiTerbaru` di WorkspaceListScreen), biar
- *  Composable-nya sendiri nggak perlu tau soal lookup map sama sekali. */
-private data class MateriTerbaruRow(val material: Material, val chapterName: String, val workspaceName: String)
-
-/** Salam + tagline (BARU, 18-19 Nov, gantiin teks "Ruang Kerja" di header lama yang sekarang
- *  jadi wordmark "RKR" doang). `greeting` ("Selamat pagi"/dst) dihitung di WorkspaceListScreen
- *  (nol ubahan logic-nya, cuma PINDAH dari header ke sini). TANPA nama personal — AuthUser cuma
- *  punya id/email/accessToken, nggak ada field nama tampilan (lihat audit SupabaseAuthManager). */
-@Composable
-private fun GreetingHeader(greeting: String) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(greeting, color = AppTextMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-        Text(
-            "Ini ringkasan aktivitasmu hari ini.", color = AppText, fontSize = 19.sp, fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp, modifier = Modifier.padding(top = 1.dp)
-        )
-    }
-}
-
-/** "Todo Hari Ini" (BARU, 18-19 Nov) — checklist INTERAKTIF buat Task yang deadline-nya hari
- *  ini (data `tasksToday` SAMA PERSIS kayak yang dulu dipakai statis di Jadwal Hari Ini, nol
- *  ubahan filter/sumber data). BEDA dari sebelumnya: baris di sini bisa DIKETUK buat nyentang
- *  (reuse vm.toggleTask lewat callback onToggle, pola identik TaskScreen.kt). */
-@Composable
-private fun TodoHariIniSection(tasksToday: List<Task>, onToggle: (Task) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        EyebrowLabel("Todo Hari Ini")
-        if (tasksToday.isEmpty()) {
-            EmptyHint(Icons.Default.TaskAlt, "Tidak ada tugas dengan tenggat hari ini.", modifier = Modifier.padding(top = 2.dp))
-        } else {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgCard).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
-                tasksToday.forEachIndexed { idx, t ->
-                    if (idx > 0) HorizontalDivider(color = AppBorder.copy(alpha = 0.4f))
-                    TodoHariIniRow(t, onToggle)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TodoHariIniRow(task: Task, onToggle: (Task) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onToggle(task) }.padding(horizontal = Spacing.lg, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(
-            if (task.status == 2) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-            null, tint = if (task.status == 2) Success else AppTextMuted, modifier = Modifier.size(20.dp)
-        )
-        Text(
-            task.title, color = if (task.status == 2) AppTextDim else AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            textDecoration = if (task.status == 2) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-/** Kartu ringkasan Progres — ring-nya REUSE CompletionRing dari ProgressScreen.kt (satu
- *  package yang sama, lihat catatan `internal` di sana), BUKAN implementasi Canvas baru yang
- *  kebetulan mirip. Isinya sengaja identik sama hero row tab Progres (done/aktif), cuma versi
- *  ringkas buat Beranda. */
-@Composable
-private fun ProgresRingRow(done: Int, active: Int, ratio: Float) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        EyebrowLabel("Progres")
-        Row(
-            Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card)).padding(Spacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.lg)
-        ) {
-            CompletionRing(ratio)
-            Column {
-                Text("Selesai", color = AppTextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("$done Tugas", color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(6.dp))
-                Text("Aktif", color = AppTextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("$active Tugas", color = AppAccent, fontSize = 15.sp, fontWeight = FontWeight.Black)
-            }
-        }
-    }
-}
-
-// [UBAH TOTAL, 18-19 Nov — redesain Beranda tahap 2] Dulu Workspace/AI (2 item), sekarang
-// Draft/Favorit/Kalender/Todo List (4 item) — persis instruksi William: "Ganti ke Draft/Favorit/
-// Kalender/Todo List". Workspace & AI TIDAK hilang dari app, cuma akses-nya pindah:
-//   - Workspace: sekarang section "Workspace Kamu" di bawah LanjutkanCard (lihat
-//     WorkspaceKamuHeader) — daftarnya ITU SENDIRI Beranda ini, jadi "akses cepat" lewat search
-//     di atasnya sudah cukup, Akses Cepat gak perlu nunjuk ke situ lagi.
-//   - AI: SEKARANG TIDAK ADA pintu masuk global sama sekali (TIDAK dari tab, TIDAK dari Akses
-//     Cepat, TIDAK dari kartu Beranda) — murni lewat tab Diskusi di dalam sebuah Bab, sesuai
-//     instruksi eksplisit William: "Cuma lewat dalam sebuah Bab (buka Bab → tab Diskusi)".
-//
-// [BELUM DIUJI/asumsi, lihat CHANGELOG] Pemetaan 4 tombol ini ke tujuan konkretnya ASUMSI saya
-// sendiri (belum dikonfirmasi eksplisit satu-satu oleh William):
-//   - Draft   → buka drawer yang SUDAH ADA (isinya daftar Draft, sama kayak tombol Menu header
-//     versi lama).
-//   - Favorit → layar Favorit BARU (rute "favorit").
-//   - Kalender→ layar Jadwal/Kalender PENUH BARU (rute "schedule"), BUKAN cuma scroll ke Jadwal
-//     Hari Ini yang udah ada di Beranda.
-//   - Todo List → layar Tugas (rute "tasks", SUDAH ADA, nol ubahan) — BEDA dari "Todo Hari Ini"
-//     checklist di atas (yang itu cuma tugas tenggat HARI INI, yang ini SEMUA tugas).
-@Composable
-private fun AksesCepatRow(onDraft: () -> Unit, onFavorit: () -> Unit, onKalender: () -> Unit, onTodoList: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        EyebrowLabel("Akses Cepat")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            AksesCepatItem(Icons.Outlined.EditNote, "Draft", Modifier.weight(1f), onClick = onDraft)
-            AksesCepatItem(Icons.Outlined.FavoriteBorder, "Favorit", Modifier.weight(1f), onClick = onFavorit)
-            AksesCepatItem(Icons.Outlined.CalendarMonth, "Kalender", Modifier.weight(1f), onClick = onKalender)
-            AksesCepatItem(Icons.Outlined.TaskAlt, "Todo List", Modifier.weight(1f), onClick = onTodoList)
-        }
-    }
-}
+// [PECAH, 21 Nov — Kelompok A audit SOLID] Composable dasbor Beranda (BerandaDashboard,
+// GreetingHeader, TodoHariIniSection/Row, ProgresRingRow, AksesCepatRow/Item, LanjutkanCard,
+// MateriTerbaruSection/RowItem, JadwalHariIniSection/TimelineRow, data class MateriTerbaruRow)
+// SUDAH PINDAH ke file baru BerandaDashboard.kt (package yang sama, ui.screens) — murni biar
+// file ini nggak sebesar sebelumnya (dulu 1086 baris), ISI/LOGIC-nya DISALIN APA ADANYA, nol
+// ubahan perilaku. JadwalEntryRow, scheduleEntryMinutes, dan ScheduleEntryDialog (dulu di bawah
+// file ini, dipakai bareng JadwalScreen.kt) SUDAH PINDAH juga ke ui/components/CommonComponents.kt
+// — lebih pas di situ karena genuinely dipakai BERSAMA oleh WorkspaceListScreen.kt (lewat
+// BerandaDashboard.kt) dan JadwalScreen.kt, bukan cuma "numpang" di salah satu layar pemanggilnya.
+// WorkspaceKamuHeader di bawah ini TETAP TINGGAL di sini (BUKAN ikut pindah ke BerandaDashboard.kt)
+// karena dia dipanggil LANGSUNG dari badan WorkspaceListScreen (bukan dari dalam BerandaDashboard)
+// dan lebih berkaitan erat sama daftar Ruang Kerja (toggle Grid/List yang dia tampilkan ada tepat
+// di atas WorkspaceCardGrid/WorkspaceCard). [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde
+// Kelompok A — lihat CHANGELOG.
 
 /** Label section "Workspace Kamu" (BARU, 18-19 Nov) — satu-satunya pengganti akses tab/kartu
  *  Workspace lama. Toggle Grid/List PINDAH ke sini (dulu di header paling atas) — fiturnya TETAP
@@ -810,256 +711,3 @@ private fun WorkspaceKamuHeader(layoutGrid: Boolean, onToggleLayout: () -> Unit)
     }
 }
 
-@Composable
-private fun AksesCepatItem(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(Radius.card))
-            .background(AppBgCard)
-            .border(1.dp, AppBorder.copy(alpha = if (enabled) 0.5f else 0.25f), RoundedCornerShape(Radius.card))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, null, tint = if (enabled) AppAccent else AppTextDim, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = if (enabled) AppText else AppTextDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** Kartu "Lanjutkan" — bab terakhir dibuka. Bar progres di sini JUJUR representasinya: rasio
- *  tugas selesai di RUANG KERJA bab ini berada (bukan progres per-bab, yang memang belum ada
- *  datanya sama sekali di model data — lihat catatan audit soal ini). Label teksnya sengaja
- *  eksplisit "...di ruang kerja ini" biar gak kesan presisi per-bab yang sebenarnya gak ada. */
-@Composable
-private fun LanjutkanCard(chapter: Chapter, workspace: Workspace, tasks: List<Task>, onClick: () -> Unit) {
-    val wsTasks = remember(tasks, workspace.id) { tasks.filter { it.workspaceId == workspace.id } }
-    val wsDone = wsTasks.count { it.status == 2 }
-    val wsTotal = wsTasks.size
-    val ratio = if (wsTotal > 0) wsDone.toFloat() / wsTotal else 0f
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.card))
-            .background(AppAccentSoft)
-            .clickable(onClick = onClick)
-            .padding(Spacing.lg)
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("LANJUTKAN", color = AppAccent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-            Icon(Icons.Default.ChevronRight, null, tint = AppAccent, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(chapter.name, color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(workspace.name, color = AppTextMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
-        if (wsTotal > 0) {
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { if (ratio > 0f) ratio else 0.02f },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
-                color = AppAccent, trackColor = AppBg
-            )
-            Text("$wsDone/$wsTotal tugas selesai di ruang kerja ini", color = AppTextDim, fontSize = 10.5.sp, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
-}
-
-/** "Materi Terbaru" (BARU, 18-19 Nov) — lintas SEMUA workspace, diurut updatedAt terbaru, dibatasi
- *  5 item (`materiTerbaru` sudah di-slice di WorkspaceListScreen). Section ini SEMBUNYI TOTAL
- *  kalau belum ada materi sama sekali di seluruh app (bukan nampilin EmptyHint kosong) — biar
- *  Beranda nggak penuh "kotak kosong" pas user baru mulai pakai app. [KEPUTUSAN DESAIN sendiri,
- *  belum dikonfirmasi William]. Tap → buka Bab INDUK materinya (belum ada layar detail Materi
- *  tersendiri, lihat catatan lengkap di FavoritScreen.kt soal keterbatasan yang sama). */
-@Composable
-private fun MateriTerbaruSection(items: List<MateriTerbaruRow>, onOpenChapter: (String) -> Unit) {
-    if (items.isEmpty()) return
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        EyebrowLabel("Materi Terbaru")
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgCard).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
-            items.forEachIndexed { idx, row ->
-                if (idx > 0) HorizontalDivider(color = AppBorder.copy(alpha = 0.4f))
-                MateriTerbaruRowItem(row) { onOpenChapter(row.material.chapterId) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MateriTerbaruRowItem(row: MateriTerbaruRow, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.lg, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(Icons.Outlined.Description, null, tint = AppAccent, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(row.material.title.ifBlank { "(Tanpa Judul Materi)" }, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text("${row.chapterName} · ${row.workspaceName}", color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
-    }
-}
-
-/** "Jadwal Hari Ini" — [UBAH, 18-19 Nov] SEKARANG murni ScheduleEntry, gaya TIMELINE (titik+garis
- *  vertikal penghubung antar baris jam — lihat JadwalTimelineRow). Task tenggat-hari-ini yang
- *  DULU digabung tampilannya ke sini sudah PINDAH ke TodoHariIniSection di atas (checklist bisa
- *  dicentang — ScheduleEntry sendiri gak punya konsep "selesai", jadi makin masuk akal dipisah).
- *  [BELUM DIUJI SECARA VISUAL] connector garis vertikal pakai pola Modifier.height(IntrinsicSize.
- *  Min) + weight(1f) — idiom Compose yang sudah terbukti buat timeline, tapi tetap belum pernah
- *  di-render beneran di sandbox ini (nol compiler Kotlin, lihat CHANGELOG). */
-@Composable
-private fun JadwalHariIniSection(
-    todayScheduleEntries: List<ScheduleEntry>,
-    onAddClick: () -> Unit,
-    onEditEntry: (ScheduleEntry) -> Unit
-) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            EyebrowLabel("Jadwal Hari Ini")
-            IconActionBtn(Icons.Default.Add, "Tambah Jadwal", 18.dp, onAddClick)
-        }
-        if (todayScheduleEntries.isEmpty()) {
-            EmptyHint(Icons.Default.CalendarToday, "Tidak ada jadwal untuk hari ini.", modifier = Modifier.padding(top = 2.dp))
-        } else {
-            Column(Modifier.fillMaxWidth()) {
-                todayScheduleEntries.forEachIndexed { idx, entry ->
-                    JadwalTimelineRow(entry, isLast = idx == todayScheduleEntries.lastIndex) { onEditEntry(entry) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun JadwalTimelineRow(entry: ScheduleEntry, isLast: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(20.dp).fillMaxHeight().padding(top = 14.dp)) {
-            Box(Modifier.size(9.dp).clip(CircleShape).background(AppAccent))
-            if (!isLast) Box(Modifier.width(1.5.dp).weight(1f).background(AppBorder))
-        }
-        Column(Modifier.weight(1f).padding(bottom = if (isLast) 0.dp else 4.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgCard).border(1.dp, AppBorder, RoundedCornerShape(Radius.card)).padding(horizontal = Spacing.md, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(entry.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    val sub = buildString {
-                        if (entry.startTime.isNotBlank()) append(entry.startTime)
-                        if (entry.endTime.isNotBlank()) append(" – ${entry.endTime}")
-                        if (entry.location.isNotBlank()) { if (isNotEmpty()) append(" · "); append(entry.location) }
-                    }
-                    if (sub.isNotBlank()) Text(sub, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
-            }
-        }
-    }
-}
-
-// [UBAH, 18 Nov — layar Kalender/Jadwal penuh] private → internal, dipakai ulang APA ADANYA
-// (nol ubahan isi) dari JadwalScreen.kt (file beda, package sama) buat baris jadwal di sana —
-// pola sama persis kayak CompletionRing yang di-reuse dari ProgressScreen.kt.
-@Composable
-internal fun JadwalEntryRow(entry: ScheduleEntry, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.lg, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(Icons.Outlined.AccessTime, null, tint = AppAccent, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(entry.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            val sub = buildString {
-                if (entry.startTime.isNotBlank()) append(entry.startTime)
-                if (entry.endTime.isNotBlank()) append(" – ${entry.endTime}")
-                if (entry.location.isNotBlank()) { if (isNotEmpty()) append(" · "); append(entry.location) }
-            }
-            if (sub.isNotBlank()) Text(sub, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
-    }
-}
-
-// [DIHAPUS, 18-19 Nov] JadwalTaskRow(task: Task) — dulu di sini, SEKARANG nggak kepake lagi:
-// Task tenggat-hari-ini udah pindah tampilannya ke TodoHariIniRow (TodoHariIniSection di atas),
-// yang checklist-nya interaktif (bisa dicentang), bukan cuma ditampilin statis kayak composable
-// ini. Dihapus biar nggak ada kode mati/dobel yang berpotensi bikin bingung ke depannya.
-
-/** "HH:mm" → menit sejak 00:00, buat ngurutin ScheduleEntry per jam. Parsing GAGAL AMAN (balik
- *  0, bukan crash) kalau user ngetik format aneh di field teks bebas jam mulai/selesai. */
-// [UBAH, 18 Nov — layar Kalender/Jadwal penuh] private → internal, sama alasan JadwalEntryRow
-// di atas — JadwalScreen.kt butuh ngurutin ScheduleEntry per jam juga.
-internal fun scheduleEntryMinutes(hhmm: String): Int {
-    val parts = hhmm.split(":")
-    val h = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 0
-    val m = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
-    return h.coerceIn(0, 23) * 60 + m.coerceIn(0, 59)
-}
-
-/** Dialog tambah/ubah ScheduleEntry. Jam mulai/selesai SENGAJA teks bebas (placeholder "08:00"),
- *  BUKAN TimePickerDialog Material3 — keputusan sadar buat ngejaga risiko perubahan tetap kecil
- *  di ronde ini (gak ada compiler buat verifikasi API time-picker yang belum pernah dipakai di
- *  manapun di codebase ini sebelumnya). Lihat CHANGELOG soal ini sebagai follow-up yang masuk akal. */
-// [UBAH, 18 Nov — layar Kalender/Jadwal penuh] private → internal, dipakai ulang APA ADANYA
-// (nol ubahan isi/validasi/field) dari JadwalScreen.kt buat tambah/ubah ScheduleEntry di sana
-// juga — biar nggak ada 2 implementasi dialog jadwal yang kebetulan mirip (dan berpotensi
-// nyimpang) di 2 file beda.
-@Composable
-internal fun ScheduleEntryDialog(
-    initial: ScheduleEntry?,
-    onDismiss: () -> Unit,
-    onSave: (title: String, start: String, end: String, loc: String, days: Set<Int>) -> Unit,
-    onDelete: (() -> Unit)?
-) {
-    var title by remember(initial) { mutableStateOf(initial?.title ?: "") }
-    var startTime by remember(initial) { mutableStateOf(initial?.startTime ?: "") }
-    var endTime by remember(initial) { mutableStateOf(initial?.endTime ?: "") }
-    var location by remember(initial) { mutableStateOf(initial?.location ?: "") }
-    var days by remember(initial) { mutableStateOf(initial?.daysOfWeek ?: emptySet()) }
-    val dayLabels = listOf(1 to "Sen", 2 to "Sel", 3 to "Rab", 4 to "Kam", 5 to "Jum", 6 to "Sab", 7 to "Min")
-    val valid = title.isNotBlank() && days.isNotEmpty()
-
-    AppDialog(if (initial == null) "Jadwal Baru" else "Ubah Jadwal", onDismiss) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column { EyebrowLabel("Nama", modifier = Modifier.padding(bottom = 6.dp)); AppInputFlat(title, { title = it }, "cth: Kerja Kelompok") }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Column(Modifier.weight(1f)) { EyebrowLabel("Jam Mulai", modifier = Modifier.padding(bottom = 6.dp)); AppInputFlat(startTime, { startTime = it }, "08:00") }
-                Column(Modifier.weight(1f)) { EyebrowLabel("Jam Selesai", modifier = Modifier.padding(bottom = 6.dp)); AppInputFlat(endTime, { endTime = it }, "Opsional") }
-            }
-            Column { EyebrowLabel("Lokasi", modifier = Modifier.padding(bottom = 6.dp)); AppInputFlat(location, { location = it }, "Opsional") }
-            Column {
-                EyebrowLabel("Hari", modifier = Modifier.padding(bottom = 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    dayLabels.forEach { (num, label) ->
-                        val selected = num in days
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) AppAccent else AppBgMuted)
-                                .clickable { days = if (selected) days - num else days + num }
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                label,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else AppTextMuted,
-                                fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
-                GhostBtn("Batal", onDismiss, Modifier.weight(1f))
-                PrimaryBtn("Simpan", { if (valid) onSave(title, startTime, endTime, location, days) }, Modifier.weight(2f), enabled = valid)
-            }
-            if (onDelete != null) {
-                Text(
-                    "Hapus jadwal ini",
-                    color = Danger, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onDelete).padding(top = 6.dp, bottom = 2.dp)
-                )
-            }
-        }
-    }
-}

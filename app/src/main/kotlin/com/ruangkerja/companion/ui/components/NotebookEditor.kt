@@ -65,6 +65,9 @@ import com.ruangkerja.companion.editor.commands.EditorCommand
 import com.ruangkerja.companion.editor.controller.parseBlocks
 import com.ruangkerja.companion.editor.controller.blocksToText
 import com.ruangkerja.companion.editor.controller.textBlock
+import com.ruangkerja.companion.editor.controller.focusedBlockSourceText
+import com.ruangkerja.companion.editor.controller.writeAiResultToBlock
+import com.ruangkerja.companion.editor.controller.appendImageMarkdownToFocusedBlock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -266,16 +269,14 @@ fun NotebookEditor(
     // blockManager.xxx() di bawah, pindahan murni gak ubah logic sama sekali.
 
     // ── Aksi AI di SELURUH ISI blok yang fokus — dua jalur (Text=NativeTextState/
-    // Quote=RichTextState), API baca/tulis teksnya beda nama (.text vs .toMarkdown()). ──
+    // Quote=RichTextState), API baca/tulis teksnya beda nama (.text vs .toMarkdown()).
+    // [PECAH, 23 Nov — Kelompok B audit SOLID, item #2] Logic baca-teks-fokus/tulis-balik
+    // pindah ke focusedBlockSourceText()/writeAiResultToBlock() (editor/controller/
+    // EditorAiImageActions.kt, baru) — di sini TINGGAL wiring Compose (aiLoading/Toast/
+    // scope.launch), nol ubahan perilaku. ──
     fun applyAIAction(action: String) {
         if (onAIAction == null || aiLoading) return
-        val focused = blockManager.focusedBlock() ?: return
-        val source = when (focused) {
-            is Block.Text -> focused.nativeState.text
-            is Block.Quote -> focused.state.toMarkdown()
-            else -> return
-        }
-        if (source.isBlank()) return
+        val (focused, source) = focusedBlockSourceText(blockManager) ?: return
         aiLoading = true
         scope.launch {
             // [FIX] Dulu kegagalan AI = hasil null = tidak ada umpan balik sama sekali. Sekarang
@@ -293,24 +294,20 @@ fun NotebookEditor(
             aiLoading = false
             if (result.isNullOrBlank()) {
                 Toast.makeText(ctx, failure ?: "AI tidak mengembalikan teks. Coba lagi.", Toast.LENGTH_LONG).show()
-            } else when (focused) {
-                is Block.Text -> focused.nativeState.setMarkdown(result)
-                is Block.Quote -> focused.state.setMarkdown(result)
-                else -> {}
+            } else {
+                writeAiResultToBlock(focused, result)
             }
         }
     }
 
+    // [PECAH, 23 Nov — sama seperti applyAIAction di atas] Logic sisip-gambar pindah ke
+    // appendImageMarkdownToFocusedBlock() (file yang sama) — nol ubahan perilaku.
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 val path = onPickImage(uri)
                 if (path != null) {
-                    when (val focused = blockManager.focusedBlock()) {
-                        is Block.Text -> focused.nativeState.setMarkdown(focused.nativeState.toMarkdown().trimEnd() + "\n\n![]($path)\n")
-                        is Block.Quote -> focused.state.setMarkdown(focused.state.toMarkdown().trimEnd() + "\n\n![]($path)\n")
-                        else -> {}
-                    }
+                    appendImageMarkdownToFocusedBlock(blockManager, path)
                 }
             }
         }

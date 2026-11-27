@@ -421,7 +421,10 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
                 id = draftId, title = trimmedTitle, content = trimmedContent, createdAt = createdAt,
                 dismissedMatchWorkspaceId = initial?.dismissedMatchWorkspaceId,
                 dismissedMatchWorkspaceIds = initial?.dismissedMatchWorkspaceIds ?: emptySet(),
-                snoozedMatchUntil = initial?.snoozedMatchUntil ?: 0L
+                snoozedMatchUntil = initial?.snoozedMatchUntil ?: 0L,
+                // [FIX, 27 Nov] Field baru di Draft WAJIB dibawa di dua tempat ini — tanpa ini draft
+                // favorit kehilangan tandanya tiap disimpan ulang (lihat catatan di atas).
+                favorited = initial?.favorited ?: false
             )
             // Cuma upsert (dan nge-bump updatedAt) kalau isinya BENERAN beda dari yang udah
             // tersimpan — nutup draft tanpa ngedit apa-apa TIDAK menyentuh updatedAt sama sekali.
@@ -453,7 +456,8 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
             id = draftId, title = trimmedTitle, content = trimmedContent, createdAt = createdAt,
             dismissedMatchWorkspaceId = initial?.dismissedMatchWorkspaceId,
             dismissedMatchWorkspaceIds = initial?.dismissedMatchWorkspaceIds ?: emptySet(),
-            snoozedMatchUntil = initial?.snoozedMatchUntil ?: 0L
+            snoozedMatchUntil = initial?.snoozedMatchUntil ?: 0L,
+            favorited = initial?.favorited ?: false // [FIX, 27 Nov] lihat commitAndClose di atas
         ))
         lastSavedTitle = trimmedTitle
         lastSavedContent = trimmedContent

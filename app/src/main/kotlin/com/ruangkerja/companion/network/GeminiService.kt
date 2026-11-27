@@ -24,7 +24,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 @Serializable data class GeminiReq(val contents: List<GContent>, val systemInstruction: GSysInstr? = null, val generationConfig: GConfig? = null)
 @Serializable data class GContent(val role: String, val parts: List<GPart>)
@@ -142,28 +141,39 @@ import java.util.concurrent.atomic.AtomicInteger
     val error: String? = null
 )
 
+/**
+ * [PECAH SEBAGIAN, 22 Nov — Kelompok B audit SOLID, item #6] State rotasi key BYOK + model
+ * Gemini dipisah ke `GeminiKeyModelRotation` (file sendiri, lihat komentar di sana). Kelas ini
+ * (GeminiService) masih nyampur transport (edge-proxy & langsung-ke-Gemini) dengan business-rule
+ * kecil (gating thinkingLevel, mapping error) — pemisahan ITU SENGAJA BELUM dikerjakan ronde ini,
+ * karena lebih berisiko (fungsi error-mapping dipakai silang kedua jalur) dan audit
+ * merekomendasikan Kelompok B dikerjakan 1 file per ronde, bukan disapu sekaligus.
+ */
 class GeminiService(context: Context, private val overrideKey: String? = null) : PromptedAiBackend() {
 
     private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
 
-    // [UBAH, migrasi ke edge function] Dulu digabung sama BuildConfig.GEMINI_API_KEY (key
-    // bawaan, dari local.properties). Key bawaan sekarang cuma ada di Supabase secrets, jadi
-    // TIDAK ADA LAGI di client — allKeys sekarang murni buat jalur BYOK doang (overrideKey dari
-    // Settings > Lanjutan, atau pref lama gemini_api_key). Kosong = nggak ada BYOK aktif =
-    // call()/embed() di bawah otomatis lewat callEdgeProxy()/embedViaEdgeProxy().
-    private val allKeys: List<String>
-        get() {
-            if (!overrideKey.isNullOrBlank()) return listOf(overrideKey)
-            val fromPrefs = prefs.getString("gemini_api_key", "") ?: ""
-            return fromPrefs.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        }
-
-    private val keyIdx = AtomicInteger(0)
-    private fun currentKey(): String {
-        val k = allKeys
-        return if (k.isEmpty()) "" else k[keyIdx.get() % k.size]
-    }
-    private fun rotateKey() { keyIdx.incrementAndGet() }
+    // [PECAH, 22 Nov — Kelompok B audit SOLID, item #6 bagian 1/2] Rotasi key BYOK (allKeys/
+    // keyIdx/currentKey/rotateKey di sini) + rotasi model Gemini (MODELS/modelIdx/currentModel/
+    // rotateModel di bawah, titik "// gemini-2.0-flash...") pindah ke kelas baru
+    // `GeminiKeyModelRotation` (file baru network/GeminiKeyModelRotation.kt) — lihat komentar
+    // lengkap di file itu, termasuk histori komentar deprecation model yang dulu nempel di sini.
+    // SENGAJA BARU bagian "state rotasi" ini yang dipecah ronde ini (rekomendasi audit: "rotasi
+    // key/model jadi state holder sendiri") — bagian kedua rekomendasi yang sama ("pisah
+    // transport dari business-logic kecilnya", yaitu callEdgeProxy/call()/embed() vs
+    // edgeFailure()/geminiError()/thinkingConfigFor()) SENGAJA BELUM disentuh, ditunda jadi
+    // ronde terpisah karena lebih berisiko (fungsi2 itu saling silang dipakai jalur edge-proxy
+    // & jalur langsung-ke-Gemini) — konsisten dengan rekomendasi audit sendiri: Kelompok B
+    // dikerjakan "1 file per ronde", bukan disapu sekaligus.
+    //
+    // Properti/fungsi di bawah ini TETAP ada dengan nama & signature PERSIS SAMA, tinggal
+    // didelegasikan ke satu instance `rotation` — jadi badan call()/embed()/chatStream() di
+    // bawah TIDAK PERLU diubah, KECUALI satu titik (`modelIdx = 0` di dalam call()) yang diganti
+    // `resetModel()` — lihat catatan di titik itu kenapa.
+    private val rotation = GeminiKeyModelRotation(context, overrideKey)
+    private val allKeys: List<String> get() = rotation.allKeys
+    private fun currentKey(): String = rotation.currentKey()
+    private fun rotateKey() { rotation.rotateKey() }
 
     // [BARU, 26 Okt] ID acak dibikin SEKALI pas pertama app ini manggil ai-proxy, disimpan lokal,
     // dipakai terus selanjutnya — cuma penanda "ini instalasi yang sama" buat ai-proxy ngitung
@@ -180,15 +190,17 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
         return id
     }
 
-    // gemini-2.0-flash & gemini-2.0-flash-lite dihentikan Google per 1 Juni 2026 — fallback sekarang
-    // ke gemini-2.5-flash-lite. Halaman deprecations Google (per Sep 2026) juga menyebut akses model
-    // 2.5 dibatasi untuk pengguna yang sudah pernah memakainya, dan menyarankan 3.5 Flash-Lite buat
-    // proyek baru — makanya gemini-3.5-flash-lite ditaruh PALING AKHIR sebagai cadangan (dicoba
-    // otomatis kalau model di depannya 404/429/503; urutan utama tidak berubah).
-    private val MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite")
-    private var modelIdx = 0
-    private fun currentModel() = MODELS[modelIdx.coerceIn(0, MODELS.size - 1)]
-    private fun rotateModel() { if (modelIdx < MODELS.size - 1) modelIdx++ }
+    // [PECAH, 22 Nov] MODELS/modelIdx/currentModel()/rotateModel() pindah ke
+    // GeminiKeyModelRotation (lihat catatan lengkap + histori komentar deprecation
+    // gemini-2.0-flash di file itu) — di sini tinggal didelegasikan, nama & signature persis
+    // sama. `resetModel()` BARU (tidak ada sebelumnya) — ganti titik `modelIdx = 0` lama di
+    // call() yang sekarang tidak legal lagi (modelIdx di bawah ini `val` baca-saja, karena
+    // state-nya sekarang dipegang rotation, bukan di-assign bebas dari luar kelas itu).
+    private val MODELS = rotation.MODELS
+    private val modelIdx: Int get() = rotation.modelIdx
+    private fun currentModel() = rotation.currentModel()
+    private fun rotateModel() { rotation.rotateModel() }
+    private fun resetModel() { rotation.resetModel() }
 
     private val json   = Json { ignoreUnknownKeys = true }
     // [UBAH, 9 Nov — tahap 1 reliabilitas AI] Deadline Mind Map server direncanakan
@@ -585,7 +597,7 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
             // (jumlah kombinasi key×model unik), bukan cuma jumlah key.
             val maxAttempts = MODELS.size * allKeys.size
             if (retry + 1 >= maxAttempts) throw AiException(AiFailure.QUOTA, "Semua model dan key sedang rate limit. Coba lagi dalam beberapa menit.")
-            if (modelIdx < MODELS.size - 1) rotateModel() else { rotateKey(); modelIdx = 0 }
+            if (modelIdx < MODELS.size - 1) rotateModel() else { rotateKey(); resetModel() }
             return@withContext call(messages, sys, retry + 1, maxTokens, feature, thinkingLevel)
         }
         val parsed = try { json.decodeFromString<GeminiResp>(respStr) } catch (e: IllegalArgumentException) {

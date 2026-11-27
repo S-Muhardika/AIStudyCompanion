@@ -322,6 +322,14 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                             selected.forEach { if (it.pinned != targetPinned) vm.togglePinMaterial(it) }
                             selectionMode = false; selectedIds = emptySet()
                         }) { Icon(Icons.Outlined.PushPin, "Sematkan/Lepas Sematan", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
+                        // [BARU, 27 Nov] Satu-satunya jalan menandai materi sebagai Favorit — pola sama kayak Pin di atas
+                        // (kalau ada yang belum favorit, semua jadi favorit; kalau semua sudah, semua dilepas).
+                        IconButton(onClick = {
+                            val selected = mats.filter { it.id in selectedIds }
+                            val targetFav = selected.any { !it.favorited }
+                            selected.forEach { if (it.favorited != targetFav) vm.toggleFavoriteMaterial(it) }
+                            selectionMode = false; selectedIds = emptySet()
+                        }) { Icon(Icons.Outlined.FavoriteBorder, "Tambah/Hapus dari Favorit", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
                         IconButton(onClick = {
                             val selected = mats.filter { it.id in selectedIds }
                             scope.launch {

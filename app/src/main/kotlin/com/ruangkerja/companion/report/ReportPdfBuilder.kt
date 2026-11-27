@@ -21,6 +21,7 @@ import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.isQuoteLine
 import com.ruangkerja.companion.util.isTableRow
 import com.ruangkerja.companion.util.isTableSeparator
+import com.ruangkerja.companion.util.stripQuotePrefix
 import java.io.File
 
 /** Data satu bab yang udah diringkas buat laporan (jumlah materi/flashcard dihitung
@@ -355,6 +356,10 @@ object ReportPdfBuilder {
     // tidak bergantung ke editor/, sekarang tempat netralnya util/. Cell-parsing-nya (parseTableLines)
     // DI-IMPORT dari TableEditor.kt, bukan diduplikasi, soalnya itu logic yang lebih substansial
     // (splitting per sel) — biar sekali sumber.
+    // [FIX, 21 Nov — Kelompok A audit SOLID] stripQuotePrefix (buang "> " dari baris kutipan) juga
+    // udah pindah ke util/MarkdownLines.kt, nutup DRY-violation yang sebelumnya ada di sini (dulu
+    // diketik ulang 2x inline). Versi di util ini PUNYA SENDIRI (bukan reuse punya BlockManager.kt
+    // yang private) — lihat catatan panjang di definisinya soal perbedaan whitespace-handling.
     private fun parseMdLines(raw: String): List<MdLine> {
         val lines = raw.lines()
         val result = mutableListOf<MdLine>()
@@ -392,9 +397,15 @@ object ReportPdfBuilder {
                 }
                 isQuoteLine(line) -> {
                     flushBuf()
-                    val quoteLines = mutableListOf(line.removePrefix(">").trim())
+                    // [FIX, 21 Nov — Kelompok A audit SOLID, DRY] Dulu diketik ulang inline di sini
+                    // (`line.removePrefix(">").trim()` / `lines[j].trim().removePrefix(">").trim()`),
+                    // sekarang pakai stripQuotePrefix() bersama dari util/MarkdownLines.kt — nol
+                    // ubahan hasil (fungsi barunya persis disalin dari ekspresi inline yang lama,
+                    // lihat catatan panjang di definisinya soal kenapa BUKAN reuse punya
+                    // BlockManager.kt).
+                    val quoteLines = mutableListOf(stripQuotePrefix(line))
                     var j = i + 1
-                    while (j < lines.size && isQuoteLine(lines[j])) { quoteLines.add(lines[j].trim().removePrefix(">").trim()); j++ }
+                    while (j < lines.size && isQuoteLine(lines[j])) { quoteLines.add(stripQuotePrefix(lines[j])); j++ }
                     result.add(MdLine.Quote(cleanInline(quoteLines.joinToString(" "))))
                     i = j
                 }

@@ -264,7 +264,31 @@ internal fun parseBlocks(text: String): List<Block> {
             val quoteLines = mutableListOf(stripQuotePrefix(line))
             var j = i + 1
             while (j < lines.size && isQuoteLine(lines[j])) { quoteLines.add(stripQuotePrefix(lines[j])); j++ }
-            blocks.add(quoteBlock(quoteLines.joinToString("\n")))
+            // [FIX, 20 Nov — laporan William: satu Materi tertentu force-close PAS DIBUKA.]
+            // Nggak kebawa reproduce dari sisi toolbar manual (insertQuoteAtCursor() SELALU
+            // mulai dari placeholder pendek "Contoh: " — lihat catatan Block.kt "Kotak Contoh
+            // jauh lebih jarang & pendek"), tapi Materi yang crash itu hasil IMPOR URL, isinya
+            // ADA baris blockquote ("> ...") panjang & bebas (kutipan langsung dari artikel
+            // sumber). quoteBlock() di bawah manggil RichTextState.setMarkdown() —
+            // DEPENDENSI PIHAK LUAR (com.mohamedrejeb.richeditor) yang source-nya gak ada di
+            // project ini buat diaudit baris-per-baris. Semua parsing teks LAIN di alur buka-
+            // materi (MarkdownStyleCodec.kt/NativeTextState.kt, punya kita sendiri) udah
+            // disimulasikan terpisah terhadap isi Materi yang dilaporin crash — AMAN, nggak
+            // ada exception. Blockquote panjang hasil impor bebas lewat API luar ini SATU-
+            // SATUNYA titik di seluruh alur yang belum pernah "teruji" (selama ini cuma
+            // kebagian isi pendek/terkontrol dari toolbar). BELUM ada akses Logcat crash
+            // asli dari device buat konfirmasi baris persisnya — jadi INI MITIGASI DEFENSIF,
+            // BUKAN perbaikan root-cause-confirmed. Bungkus try-catch: kalau parsing-nya
+            // throw APAPUN, blockquote itu jatuh jadi Block.Text biasa (prefix "> " ikut
+            // kebawa apa adanya per baris — DATA TETAP UTUH, cuma kehilangan styling kotak-
+            // nya) daripada bikin seluruh app force-close pas Materi-nya dibuka.
+            val quoteMarkdown = quoteLines.joinToString("\n")
+            val quoteBlockOrNull = try { quoteBlock(quoteMarkdown) } catch (e: Exception) { null }
+            if (quoteBlockOrNull != null) {
+                blocks.add(quoteBlockOrNull)
+            } else {
+                blocks.add(textBlock(quoteLines.joinToString("\n") { l -> if (l.isBlank()) ">" else "> $l" }))
+            }
             i = j
         } else if (line.isBlank()) {
             if (textLines.isNotEmpty()) {

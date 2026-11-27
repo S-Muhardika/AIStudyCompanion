@@ -342,6 +342,8 @@ private fun chapterMenuActions(ch: Chapter, vm: AppViewModel, onEdit: () -> Unit
         CardMenuAction("Ekspor Bab", Icons.Outlined.IosShare, onClick = {
             launchExportShare(scope, ctx, "application/json", "Ekspor Bab", "Gagal ekspor bab.") { vm.buildChapterExportFile(ch.id) }
         }),
+        // [BARU, 27 Nov] Lihat catatan di workspaceMenuActions (WorkspaceListScreen.kt).
+        CardMenuAction(if (ch.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (ch.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = { vm.toggleFavoriteChapter(ch) }),
         CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
     )
 }

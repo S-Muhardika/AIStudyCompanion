@@ -108,11 +108,14 @@ data class AiCustomConfig(val provider: AiProvider, val key: String, val baseUrl
 
 /**
  * Orkestrator AI. Default (bukan BYOK): SEMUA panggilan lewat edge function `ai-proxy` di
- * Supabase — key Gemini/Groq/Cerebras bawaan disimpan sebagai secrets di server (dulu di
+ * Supabase — key provider bawaan disimpan sebagai secrets di server (dulu di
  * BuildConfig/local.properties, ke-bundle plain-text di APK & bisa diekstrak lewat decompile;
- * lihat diskusi keamanan 18 Sep). Edge function-nya sendiri yang nyoba Gemini→Groq→Cerebras
- * di server; dari sisi Kotlin, jalur default cukup 1 panggilan ke geminiSvc (lihat
- * GeminiService.callEdgeProxy/embedViaEdgeProxy) — nggak ada lagi chain 3 provider di sini.
+ * lihat diskusi keamanan 18 Sep). Edge function-nya sendiri yang memilih provider, mengurutkan
+ * fallback, dan merotasi key di server (daftar & urutannya ada di ai-proxy/index.ts, BUKAN di
+ * Kotlin); dari sisi Kotlin, jalur default cukup 1 panggilan ke geminiSvc (lihat
+ * GeminiService.callEdgeProxy/embedViaEdgeProxy) — nggak ada chain provider di sini.
+ * [UPDATE, 27 Nov — audit penamaan] Sebelumnya KDoc ini menyebut "Gemini→Groq→Cerebras"; itu
+ * sudah usang sejak ai-proxy diperluas ke banyak provider (lihat claude/keputusan-implementasi-ai-proxy-04nov2026.md).
  *
  * Kalau user mengaktifkan Fitur Lanjutan lalu mengisi provider + key sendiri di Settings >
  * Fitur Lanjutan > Konfigurasi API, SEMUA panggilan AI tetap
@@ -121,7 +124,18 @@ data class AiCustomConfig(val provider: AiProvider, val key: String, val baseUrl
  * — nggak lewat edge function sama sekali, karena toh udah key milik user sendiri.
  */
 class AiEngine(private val context: Context) {
-    private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+    // [PECAH, 21 Nov — Kelompok A audit SOLID] Preferensi AI (saklar Fitur Lanjutan, konfigurasi
+    // BYOK, level thinking Diskusi) SUDAH PINDAH ke kelas terpisah AiSettingsStore (file baru
+    // network/AiSettingsStore.kt) — SRP: kelas ini (AiEngine) sekarang fokus ke ORKESTRASI
+    // pemanggilan AI (pilih backend, fallback, streaming), bukan lagi juga megang detail baca/
+    // tulis SharedPreferences. Properti/fungsi publik di bawah (`advancedEnabled`,
+    // `savedCustomConfig()`, `saveCustomConfig(...)`, `clearCustomConfig()`,
+    // `chatThinkingLevel`) TETAP ADA dengan nama & signature PERSIS SAMA — cuma didelegasikan ke
+    // `settingsStore` di bawah — jadi SettingsScreen.kt/AppViewModel.kt (pemanggil lewat
+    // `vm.ai.xxx`) TIDAK PERLU diubah SAMA SEKALI. Isi logic yang dipindah DISALIN APA ADANYA ke
+    // AiSettingsStore, nol ubahan perilaku. [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde
+    // Kelompok A — lihat CHANGELOG.
+    private val settingsStore = AiSettingsStore(context)
 
     // --- Model default per provider bawaan. Kalau provider ganti/hentikan model,
     // cukup ubah daftar ini — nggak perlu ubah logic di tempat lain. ---
@@ -130,69 +144,27 @@ class AiEngine(private val context: Context) {
     private val GROQ_MODELS = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b")
     private val CEREBRAS_MODELS = listOf("gpt-oss-120b", "zai-glm-4.7")
 
-    // --- Fitur Lanjutan (saklar induk) ---
-    // Belum pernah diatur → aktif HANYA kalau sudah ada konfigurasi API tersimpan, supaya pengguna
-    // yang dulu sudah mengisi key sendiri tidak tiba-tiba kembali ke AI bawaan setelah update.
-    // Dimatikan = konfigurasi API tetap TERSIMPAN tapi tidak dipakai (bukan dihapus).
+    // --- Fitur Lanjutan (saklar induk) — delegasi ke AiSettingsStore, lihat catatan di atas. ---
     var advancedEnabled: Boolean
-        get() = prefs.getBoolean("ai_advanced_enabled", hasSavedApiConfig())
-        set(value) { prefs.edit().putBoolean("ai_advanced_enabled", value).apply() }
-
-    private fun hasSavedApiConfig(): Boolean =
-        !prefs.getString("ai_custom_key", "").isNullOrBlank() || !prefs.getString("gemini_api_key", "").isNullOrBlank()
+        get() = settingsStore.advancedEnabled
+        set(value) { settingsStore.advancedEnabled = value }
 
     /** Konfigurasi API yang SEDANG berlaku: ada hanya kalau Fitur Lanjutan aktif DAN ada konfigurasi tersimpan. */
-    fun customConfig(): AiCustomConfig? = if (advancedEnabled) savedCustomConfig() else null
+    fun customConfig(): AiCustomConfig? = if (settingsStore.advancedEnabled) settingsStore.savedCustomConfig() else null
 
-    // --- Konfigurasi lanjutan (BYOK), disimpan manual oleh user lewat Settings ---
+    // --- Konfigurasi lanjutan (BYOK) — delegasi ke AiSettingsStore, lihat catatan di atas. ---
     /** Konfigurasi tersimpan APA ADANYA, terlepas dari saklar Fitur Lanjutan (dipakai buat mengisi form di Settings). */
-    fun savedCustomConfig(): AiCustomConfig? {
-        var key = prefs.getString("ai_custom_key", "") ?: ""
-        var provider = AiProvider.fromId(prefs.getString("ai_custom_provider", null))
-        if (key.isBlank()) {
-            // Migrasi otomatis dari key Gemini manual yang sempat disimpan lewat alur
-            // Settings versi sebelumnya, biar key yang udah dimasukkan nggak hilang.
-            val legacy = prefs.getString("gemini_api_key", "") ?: ""
-            if (legacy.isNotBlank()) {
-                key = legacy; provider = AiProvider.GEMINI
-                saveCustomConfig(provider, key, "", "")
-            }
-        }
-        if (key.isBlank()) return null
-        return AiCustomConfig(
-            provider = provider,
-            key = key,
-            baseUrl = prefs.getString("ai_custom_base_url", "") ?: "",
-            model = prefs.getString("ai_custom_model", "") ?: ""
-        )
-    }
+    fun savedCustomConfig(): AiCustomConfig? = settingsStore.savedCustomConfig()
 
-    fun saveCustomConfig(provider: AiProvider, key: String, baseUrl: String, model: String) {
-        prefs.edit()
-            .putString("ai_custom_provider", provider.id)
-            .putString("ai_custom_key", key.trim())
-            .putString("ai_custom_base_url", baseUrl.trim())
-            .putString("ai_custom_model", model.trim())
-            .apply()
-    }
+    fun saveCustomConfig(provider: AiProvider, key: String, baseUrl: String, model: String) =
+        settingsStore.saveCustomConfig(provider, key, baseUrl, model)
 
-    fun clearCustomConfig() {
-        prefs.edit()
-            .remove("ai_custom_provider").remove("ai_custom_key")
-            .remove("ai_custom_base_url").remove("ai_custom_model")
-            .remove("gemini_api_key")
-            .apply()
-    }
+    fun clearCustomConfig() = settingsStore.clearCustomConfig()
 
-    // [BARU, 13 Nov — permintaan William: pilih level thinking Gemini di Diskusi] null =
-    // "Default" (thinkingConfig TIDAK dikirim sama sekali, model pakai bawaannya sendiri).
-    // Disimpan di SharedPreferences yang sama dengan konfigurasi lain di file ini, biar pilihan
-    // user kepilih balik tiap buka app, bukan ke-reset tiap kali masuk Diskusi. Nilai yang
-    // valid: null, "low", "medium", "high" — divalidasi/di-uppercase di GeminiService pas
-    // beneran dipakai, BUKAN di sini (di sini cuma penyimpanan mentah).
+    // --- Level thinking Diskusi — delegasi ke AiSettingsStore, lihat catatan di atas. ---
     var chatThinkingLevel: String?
-        get() = prefs.getString("chat_thinking_level", null)
-        set(value) { prefs.edit().putString("chat_thinking_level", value).apply() }
+        get() = settingsStore.chatThinkingLevel
+        set(value) { settingsStore.chatThinkingLevel = value }
 
     private val geminiSvc by lazy { GeminiService(context) }
 

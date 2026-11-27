@@ -3,8 +3,10 @@ package com.ruangkerja.companion.network
 // Reminder bawaan Calendar Provider (lihat addReminder di bawah) itu BEST-EFFORT — app
 // Kalender/OS yang beneran nampilin notifnya, bukan kode di sini. File ini buat VISIBILITAS di
 // app Kalender HP, bukan jaminan pengingat. Reminder yang RKR beneran bisa jamin ada di
-// NotificationHelper (independen total dari file ini). Hubungan lengkap CalendarService vs
+// NotificationHelper (independen total dari file ini). Hubungan lengkap DeviceCalendarService vs
 // GoogleCalendarService vs NotificationHelper: lihat komentar di atas AppViewModel.addTask().
+// [RENAME, 27 Nov — audit penamaan] Dulu bernama DeviceCalendarService; diganti DeviceCalendarService karena
+// file ini HANYA mengurus kalender DI PERANGKAT (CalendarContract), beda dari GoogleCalendarService (REST).
 // JANGAN dihapus — ini fallback offline (login gagal/gak ada/gak reachable turun ke sini).
 
 import android.content.ContentValues
@@ -15,7 +17,7 @@ import com.ruangkerja.companion.util.DateUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-object CalendarService {
+object DeviceCalendarService {
     suspend fun addTask(context: Context, title: String, description: String = "", deadlineDate: String): Long = withContext(Dispatchers.IO) {
         val startMillis = DateUtils.deadlineMomentMillis(deadlineDate, 9, 0) ?: throw Exception("Format tanggal tidak valid.")
         val endMillis = DateUtils.deadlineMomentMillis(deadlineDate, 10, 0)!!

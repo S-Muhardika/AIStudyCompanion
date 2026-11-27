@@ -2,6 +2,10 @@ package com.ruangkerja.companion.util
 
 import com.ruangkerja.companion.data.db.Draft
 
+// [RENAME, 27 Nov — audit penamaan] Dulu bernama ChapterNamer.kt; diganti DraftNaming.kt karena file ini
+// memuat DUA hal penamaan yang berasal dari draft: nama Bab usulan (generateChapterName) dan judul
+// tampilan draft (draftDisplayTitle). Nama fungsi TIDAK berubah, jadi pemanggil tidak perlu diubah.
+//
 // [BARU, 18 Okt — ekosistem draft ronde 3, masukan William: "nama dari sistem jangan template,
 // lebih bervariasi"] Dulu Bab baru SELALU dinamain "Catatan Cepat" hardcode (2 tempat beda di
 // AppViewModel.kt: moveDraftToWorkspace & moveDraftToNewChapter). Sekarang heuristik NON-AI
