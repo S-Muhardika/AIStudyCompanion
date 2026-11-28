@@ -4,7 +4,22 @@ File ini menampung instruksi yang BUKAN riwayat perubahan: urutan pasang, langka
 dan daftar tes di perangkat. Riwayat perubahan tetap ringkas di `CHANGELOG.md` (root project).
 Versi terbaru di atas.
 
-## v2.2.68 — Rename file (belum dites)
+## v2.2.69 — Pecah GeminiService (belum dites)
+
+Pasang: timpa file dari zip lalu build. Tidak ada migrasi.
+
+Setelah build sukses, hapus satu file kosong (isinya hanya komentar, tidak ada yang memanggil):
+1. `app/src/main/kotlin/com/ruangkerja/companion/network/GeminiService.kt`
+
+Tes (perilaku seharusnya sama persis; yang dicek jalur yang lewat kode baru):
+1. Login, buka Diskusi, kirim pesan: balasan mengalir bertahap (streaming lewat ai-proxy). Tekan Stop di tengah jawaban: berhenti.
+2. Ringkas satu Materi, buat Mind Map, dan buat Kartu: ketiganya berhasil (jalur ai-proxy non-streaming).
+3. Buka Materi yang sudah di-embed dan tanya di Diskusi: jawaban masih memakai konteks materi (embedding lewat ai-proxy).
+4. Logout lalu pakai fitur AI: muncul pesan "butuh masuk (login)", bukan crash.
+5. Layar debug statistik AI (AiUsageDebugActivity): angka provider/perangkat/akun tampil.
+6. Hanya kalau punya key sendiri: Pengaturan > Lanjutan, isi key Gemini, ulangi langkah 1 dan 2. Balasan Diskusi datang sekaligus (tanpa streaming), dan fitur lain berhasil tanpa login.
+
+## v2.2.68 — Rename file (sudah dites William: build sukses)
 
 Pasang: timpa file dari zip lalu build. Tidak ada migrasi.
 

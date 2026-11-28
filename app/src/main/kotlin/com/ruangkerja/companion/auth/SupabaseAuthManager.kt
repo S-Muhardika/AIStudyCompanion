@@ -56,7 +56,7 @@ import java.security.SecureRandom
  * login ini.
  *
  * [UBAH, 27 Okt — keputusan eksplisit William, lihat CHANGELOG] SATU PENGECUALIAN: fitur AI
- * bawaan (jalur gratis lewat ai-proxy Supabase — BUKAN BYOK, lihat GeminiService.kt) SEKARANG
+ * bawaan (jalur gratis lewat ai-proxy Supabase — BUKAN BYOK, lihat AiProxyClient.kt) SEKARANG
  * WAJIB login. Alasannya BUKAN soal fitur belajar inti vs tidak — ini soal siapa yang nanggung
  * biayanya: AI bawaan dibiayai key pribadi William yang dibagi ke SEMUA pengguna lewat satu
  * endpoint publik, sedangkan materi/tugas/kalender murni data milik user sendiri (nggak ada biaya
@@ -73,8 +73,8 @@ object SupabaseAuthManager {
      * biar kalau ada perubahan API di SDK-nya, dampaknya cuma di file ini.
      *
      * [BARU, 27 Okt] `accessToken` — JWT sesi Supabase Auth user ini SAAT INI, dipakai
-     * GeminiService buat header "Authorization: Bearer <accessToken>" ke ai-proxy (gantiin
-     * publishable/anon key yang DULU kadang nyasar ke situ — lihat edgePost() di GeminiService.kt).
+     * AiProxyClient buat header "Authorization: Bearer <accessToken>" ke ai-proxy (gantiin
+     * publishable/anon key yang DULU kadang nyasar ke situ — lihat buildRequest() di AiProxyClient.kt).
      * BUKAN token Google — ini token SUPABASE, diterbitkan Supabase Auth setelah proses login
      * Google di bawah selesai. auth-kt otomatis refresh token ini sebelum kedaluwarsa (bagian dari
      * plugin Auth yang di-install di client di bawah) — karena currentUser diturunkan ULANG tiap

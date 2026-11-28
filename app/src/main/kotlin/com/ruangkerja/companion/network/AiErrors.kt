@@ -18,7 +18,7 @@ enum class AiFailure {
     AUTH,      // kunci/kredensial ditolak (HTTP 401/403)
     // [BARU, 27 Okt] Dulu "belum login" ikut numpang AUTH di atas (sama-sama 401). Sekarang
     // dipisah: ini KHUSUS kasus jalur ai-proxy (bukan BYOK) dicoba padahal belum ada sesi
-    // Supabase Auth aktif sama sekali — dicek di KLIEN (GeminiService.edgePost) SEBELUM request
+    // Supabase Auth aktif sama sekali — dicek di KLIEN (AiProxyClient.buildRequest) SEBELUM request
     // dikirim, jadi gagalnya cepat & pesannya bisa langsung nyebut solusinya (login / pakai BYOK),
     // beda dari AUTH yang baru ketahuan SETELAH server menolak (kredensial ada tapi ditolak).
     LOGIN_REQUIRED,

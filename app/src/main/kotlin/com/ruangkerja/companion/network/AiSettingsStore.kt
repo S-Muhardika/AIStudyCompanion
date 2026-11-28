@@ -77,7 +77,7 @@ class AiSettingsStore(context: Context) {
     // "Default" (thinkingConfig TIDAK dikirim sama sekali, model pakai bawaannya sendiri).
     // Disimpan di SharedPreferences yang sama dengan konfigurasi lain di file ini, biar pilihan
     // user kepilih balik tiap buka app, bukan ke-reset tiap kali masuk Diskusi. Nilai yang
-    // valid: null, "low", "medium", "high" — divalidasi/di-uppercase di GeminiService pas
+    // valid: null, "low", "medium", "high" — divalidasi/di-uppercase di GeminiDirectBackend pas
     // beneran dipakai, BUKAN di sini (di sini cuma penyimpanan mentah).
     var chatThinkingLevel: String?
         get() = prefs.getString("chat_thinking_level", null)

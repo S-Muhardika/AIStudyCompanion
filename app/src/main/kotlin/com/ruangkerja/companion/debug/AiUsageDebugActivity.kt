@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ruangkerja.companion.network.AiUsageStatsResp
-import com.ruangkerja.companion.network.GeminiService
+import com.ruangkerja.companion.network.AiProxyClient
 import com.ruangkerja.companion.network.ProviderUsage
 import com.ruangkerja.companion.auth.SupabaseAuthManager
 import com.ruangkerja.companion.ui.theme.AppTheme
@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
  * [BARU, 26 Okt] Activity debug terpisah (ikon launcher sendiri, "Cek Limit AI") — pola yang
  * sama kayak debug/PoeAuthTestActivity.kt dulu (sudah dihapus, tapi pola foldernya dipakai lagi
  * di sini): SAMA SEKALI gak nyentuh AiEngine.kt/fitur AI yang beneran dipakai user, murni baca
- * statistik dari ai-proxy (action="stats") lewat GeminiService.fetchUsageStats().
+ * statistik dari ai-proxy (action="stats") lewat AiProxyClient.fetchUsageStats().
  *
  * PENTING buat dibaca: cuma 2 dari 10 provider (Groq, SiliconFlow) sebenarnya expose cara cek
  * SISA kuota lewat API mereka sendiri — dan dua-duanya pun ada catatan (lihat riset 26 Okt).
@@ -74,7 +74,7 @@ private fun AiUsageDebugScreen() {
         loading = true
         scope.launch {
             result = try {
-                GeminiService(context).fetchUsageStats()
+                AiProxyClient(context).fetchUsageStats()
             } catch (e: Exception) {
                 AiUsageStatsResp(error = e.message ?: "Gagal mengambil statistik.")
             }

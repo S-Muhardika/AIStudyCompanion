@@ -371,7 +371,7 @@ private fun AkunGroup(vm: AppViewModel) {
             // ai-proxy wajib login, lihat SupabaseAuthManager.kt). BYOK di Pengaturan > Lanjutan
             // sengaja TIDAK disebut di sini biar deskripsinya tetap singkat — penjelasan lengkap
             // soal BYOK-gak-perlu-login baru muncul kalau fitur AI-nya sendiri ditolak (pesan error
-            // dari GeminiService.edgePost sudah menyebut opsi itu).
+            // dari AiProxyClient.buildRequest sudah menyebut opsi itu).
             SettingsRow(icon = Icons.Default.CloudOff, title = "Belum Masuk", desc = "Masuk untuk menyinkronkan data ke cloud & memakai fitur AI bawaan") {}
             SettingsDivider()
             PrimaryBtn(

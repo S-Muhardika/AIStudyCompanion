@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  * Butuh access token dengan scope https://www.googleapis.com/auth/calendar.events, didapat dari
  * GoogleCalendarAuth (auth/GoogleCalendarAuth.kt) — file ini SENGAJA gak tau apa-apa soal
  * gimana token itu didapat, cuma modal token siap pakai, biar konsisten sama pola AiEngine/
- * GeminiService yang misahin "cara dapet kredensial" dari "cara manggil API"-nya.
+ * AiProxyClient/GeminiDirectBackend yang misahin "cara dapet kredensial" dari "cara manggil API"-nya.
  *
  * ⚠️ Belum pernah diuji di device beneran (gak ada compiler di sandbox ini) — bentuk request/
  * response di bawah based on dokumentasi resmi Calendar API v3, tapi kalau ada field yang

@@ -6,7 +6,7 @@ import com.ruangkerja.companion.util.MindMapCategories
  * Prompt & instruksi sistem yang dipakai bersama oleh SEMUA backend AI (Gemini, Groq,
  * Cerebras, custom). Disatukan di sini supaya hasilnya — terutama bentuk JSON mind map
  * dan flashcard yang di-parse balik di AppViewModel — tetap konsisten nggak peduli
- * provider mana yang lagi aktif. Isi persis sama dengan prompt asli di GeminiService.
+ * provider mana yang lagi aktif. Isi persis sama dengan prompt asli di GeminiService lama (kini AiProxyClient/GeminiDirectBackend).
  */
 object AiPrompts {
     // ── Aturan format markdown SPESIFIK app ini — dipisah jadi konstanta sendiri biar bisa
@@ -122,7 +122,7 @@ $structure
 
     /** Return: prompt ke user + instruksi sistem + budget maxTokens (dipisah karena tiap backend
      *  beda cara nyisipin system prompt & parameter call-nya). maxTokens SENGAJA disatuin di sini
-     *  (bukan di-hardcode masing-masing di GeminiService/OpenAiCompatibleService) — pelajaran
+     *  (bukan di-hardcode masing-masing di AiProxyClient/GeminiDirectBackend/OpenAiCompatibleService) — pelajaran
      *  yang sama kayak kenapa MARKDOWN_RULES disatuin: dulu tiap backend punya aturan/parameter
      *  sendiri-sendiri yang gampang saling gak sinkron. */
     fun textAction(action: String, text: String): Triple<String, String, Int> {
@@ -153,7 +153,7 @@ $structure
         val prompt = "$instruction\n\nTeks:\n${text.take(limit)}"
         val sys = "Balas HANYA dengan hasil teksnya saja — tanpa basa-basi pembuka/penutup, tanpa tanda kutip pembungkus, tanpa markdown code fence.\n$MARKDOWN_RULES"
         // [FIX NYATA] SEBELUMNYA maxTokens buat SEMUA action di-hardcode 2000 di kedua backend
-        // (GeminiService & OpenAiCompatibleService), gak berubah pas structureCleanup ditambah.
+        // (AiProxyClient/GeminiDirectBackend & OpenAiCompatibleService), gak berubah pas structureCleanup ditambah.
         // Padahal structureCleanup HARUS ngebalikin isi HAMPIR SEPANJANG input (instruksinya
         // eksplisit "jangan hapus isi", beda dari continue/shorten/dkk yang emang boleh lebih
         // pendek dari input) — buat dokumen hasil impor yang lumayan panjang, 2000 token gak

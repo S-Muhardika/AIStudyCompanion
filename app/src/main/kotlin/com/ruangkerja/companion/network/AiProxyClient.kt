@@ -6,12 +6,9 @@ import com.ruangkerja.companion.auth.SupabaseAuthManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-// [BARU, 14-15 Nov — streaming native Diskusi] flow/callbackFlow/awaitClose dipakai chatStream()
-// & callEdgeProxyStream() di bawah — lihat catatan lengkap di sana.
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -19,53 +16,20 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
-@Serializable data class GeminiReq(val contents: List<GContent>, val systemInstruction: GSysInstr? = null, val generationConfig: GConfig? = null)
-@Serializable data class GContent(val role: String, val parts: List<GPart>)
-@Serializable data class GPart(val text: String)
-@Serializable data class GSysInstr(val parts: List<GPart>)
-// [UBAH, 13 Nov — permintaan William: pilih level thinking Gemini di Diskusi] thinkingConfig
-// BARU, opsional. Dibangun lewat thinkingConfigFor() di bawah — TIDAK langsung diisi di sini,
-// karena validitasnya tergantung MODEL yang lagi dicoba (lihat catatan lengkap di
-// thinkingConfigFor soal kenapa generasi model penting di sini).
-@Serializable data class GConfig(val temperature: Float = 0.7f, val maxOutputTokens: Int = 1500, val thinkingConfig: GThinkingConfig? = null)
-// [BARU, 13 Nov] Field dicek LANGSUNG ke dokumentasi resmi generateContent (ai.google.dev/api/
-// generate-content, GenerationConfig.ThinkingConfig) — BUKAN tebakan: "thinkingLevel" (enum
-// LOW/MEDIUM/HIGH, juga ada MINIMAL) eksplisit "Recommended for Gemini 3 or later models. Use
-// with earlier models results in an error." Makanya thinkingConfigFor() di bawah SENGAJA cuma
-// mengisi field ini kalau model yang dicoba "gemini-3*" — model 2.5 (masih ada di MODELS/
-// GEMINI_MODELS sebagai salah satu kandidat fallback) TIDAK PERNAH dikasih field ini.
-@Serializable data class GThinkingConfig(val thinkingLevel: String)
-// [FIX] DTO RESPONS dibedakan dari DTO request (GContent/GPart). Dulu respons ikut memakai GContent
-// (role & parts wajib) dan GPart (text wajib) — padahal Gemini bisa membalas kandidat TANPA `parts`
-// (finishReason MAX_TOKENS saat token habis dipakai "thinking" di model 2.5, atau SAFETY), dan
-// itu meledak jadi SerializationException mentah di layar. Sekarang semua field respons opsional.
-@Serializable data class GeminiResp(val candidates: List<GCandidate>? = null, val error: GError? = null, val promptFeedback: GPromptFeedback? = null)
-@Serializable data class GCandidate(val content: GRespContent? = null, val finishReason: String? = null)
-@Serializable data class GRespContent(val parts: List<GRespPart>? = null)
-@Serializable data class GRespPart(val text: String? = null, val thought: Boolean? = null)
-@Serializable data class GPromptFeedback(val blockReason: String? = null)
-@Serializable data class GError(val message: String = "", val code: Int = 0, val status: String = "")
+// [PECAH, 27 Nov — langkah 2 audit penamaan] File ini HASIL pemecahan network/GeminiService.kt:
+// semua yang berhubungan dengan edge function `ai-proxy` (DTO, HTTP, SSE streaming, embed,
+// statistik pemakaian, deviceId) pindah ke sini TANPA ubahan perilaku. Jalur langsung-ke-Gemini
+// (BYOK) pindah ke GeminiDirectBackend.kt. Nama DTO dan nama field-nya TIDAK diubah — itu kontrak
+// JSON dengan server (dicocokkan ulang ke source ai-proxy v56 yang live, 27 Nov).
 
-// ── [BARU] DTO khusus buat batchEmbedContents — BEDA bentuk dari generateContent di atas,
-// dicek langsung dari dokumentasi resmi (ai.google.dev/api/embeddings), bukan tebakan.
-// "content" versi embedding gak punya field "role" (beda dari GContent buat chat), makanya
-// dibikin tipe terpisah (GEmbedContent) daripada maksa reuse GContent. ──
-@Serializable data class GEmbedRequest(val requests: List<GEmbedContentRequest>)
-@Serializable data class GEmbedContentRequest(val model: String, val content: GEmbedContent, val embedContentConfig: GEmbedConfig? = null)
-@Serializable data class GEmbedContent(val parts: List<GPart>)
-@Serializable data class GEmbedConfig(val taskType: String? = null, val outputDimensionality: Int? = null)
-@Serializable data class GEmbedResponse(val embeddings: List<GContentEmbedding>? = null, val error: GError? = null)
-@Serializable data class GContentEmbedding(val values: List<Float> = emptyList())
 
 // ── [BARU] DTO buat manggil edge function `ai-proxy` (proxy Supabase yang megang key
 // Gemini/Groq/Cerebras bawaan di server) — dipakai HANYA kalau nggak ada key BYOK aktif
-// (allKeys kosong). Bentuknya SENGAJA polos (role+content, bukan role+parts kayak GContent)
+// (tidak ada key BYOK aktif). Bentuknya SENGAJA polos (role+content, bukan role+parts kayak GContent)
 // karena ini kontrak sendiri dgn ai-proxy, bukan format asli Gemini.
 // [FIX] `action` TIDAK BOLEH punya nilai default di sini: Json{} di file ini memakai encodeDefaults=false,
 // jadi field yang nilainya sama dengan default Kotlin-nya (mis. "chat"/"embed") DIAM-DIAM tidak ikut
@@ -99,7 +63,7 @@ import java.util.concurrent.TimeUnit
 // MEMANG false, dan false MEMANG seharusnya tidak ikut terkirim (encodeDefaults=false), supaya
 // permintaan non-chat ATAU chat yang (nanti) sengaja tidak streaming kirim body BYTE-PER-BYTE
 // SAMA seperti sebelum field ini ada. Field ini HANYA pernah di-set true lewat
-// GeminiService.callEdgeProxyStream (dipanggil chatStream, HANYA dari jalur chat non-BYOK —
+// AiProxyClient.chatStream (dipanggil chatStream, HANYA dari jalur chat non-BYOK —
 // lihat AiEngine.chatStream). 7 fitur AI lain tetap lewat callEdgeProxy() lama, stream selalu
 // default false/tidak terkirim.
 @Serializable data class EdgeChatReq(val action: String, val system: String, val messages: List<EdgeChatMsg>, val maxTokens: Int, val feature: String, val deviceId: String, val thinkingLevel: String? = null, val stream: Boolean = false)
@@ -142,47 +106,27 @@ import java.util.concurrent.TimeUnit
 )
 
 /**
- * [PECAH SEBAGIAN, 22 Nov — Kelompok B audit SOLID, item #6] State rotasi key BYOK + model
- * Gemini dipisah ke `GeminiKeyModelRotation` (file sendiri, lihat komentar di sana). Kelas ini
- * (GeminiService) masih nyampur transport (edge-proxy & langsung-ke-Gemini) dengan business-rule
- * kecil (gating thinkingLevel, mapping error) — pemisahan ITU SENGAJA BELUM dikerjakan ronde ini,
- * karena lebih berisiko (fungsi error-mapping dipakai silang kedua jalur) dan audit
- * merekomendasikan Kelompok B dikerjakan 1 file per ronde, bukan disapu sekaligus.
+ * Klien edge function `ai-proxy` (Supabase) — jalur DEFAULT aplikasi (tanpa API key milik user).
+ * Server yang memilih provider (10 provider, urutan per fitur) dan memegang semua key; klien cuma
+ * mengirim 1 request. Wajib login (token sesi user di header Authorization).
+ *
+ * TIDAK tahu apa-apa soal API key BYOK atau Gemini langsung — keputusan "pakai proxy atau
+ * langsung" ada di AiEngine (defaultBackend), bukan di sini (dulu tersebar di dalam GeminiService:
+ * call()/embed()/chatStream() mengecek currentKey() sendiri).
  */
-class GeminiService(context: Context, private val overrideKey: String? = null) : PromptedAiBackend() {
+class AiProxyClient(context: Context) : PromptedAiBackend() {
 
     private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-
-    // [PECAH, 22 Nov — Kelompok B audit SOLID, item #6 bagian 1/2] Rotasi key BYOK (allKeys/
-    // keyIdx/currentKey/rotateKey di sini) + rotasi model Gemini (MODELS/modelIdx/currentModel/
-    // rotateModel di bawah, titik "// gemini-2.0-flash...") pindah ke kelas baru
-    // `GeminiKeyModelRotation` (file baru network/GeminiKeyModelRotation.kt) — lihat komentar
-    // lengkap di file itu, termasuk histori komentar deprecation model yang dulu nempel di sini.
-    // SENGAJA BARU bagian "state rotasi" ini yang dipecah ronde ini (rekomendasi audit: "rotasi
-    // key/model jadi state holder sendiri") — bagian kedua rekomendasi yang sama ("pisah
-    // transport dari business-logic kecilnya", yaitu callEdgeProxy/call()/embed() vs
-    // edgeFailure()/geminiError()/thinkingConfigFor()) SENGAJA BELUM disentuh, ditunda jadi
-    // ronde terpisah karena lebih berisiko (fungsi2 itu saling silang dipakai jalur edge-proxy
-    // & jalur langsung-ke-Gemini) — konsisten dengan rekomendasi audit sendiri: Kelompok B
-    // dikerjakan "1 file per ronde", bukan disapu sekaligus.
-    //
-    // Properti/fungsi di bawah ini TETAP ada dengan nama & signature PERSIS SAMA, tinggal
-    // didelegasikan ke satu instance `rotation` — jadi badan call()/embed()/chatStream() di
-    // bawah TIDAK PERLU diubah, KECUALI satu titik (`modelIdx = 0` di dalam call()) yang diganti
-    // `resetModel()` — lihat catatan di titik itu kenapa.
-    private val rotation = GeminiKeyModelRotation(context, overrideKey)
-    private val allKeys: List<String> get() = rotation.allKeys
-    private fun currentKey(): String = rotation.currentKey()
-    private fun rotateKey() { rotation.rotateKey() }
 
     // [BARU, 26 Okt] ID acak dibikin SEKALI pas pertama app ini manggil ai-proxy, disimpan lokal,
     // dipakai terus selanjutnya — cuma penanda "ini instalasi yang sama" buat ai-proxy ngitung
     // pemakaian per device. Reset otomatis kalau app di-uninstall/install ulang (SharedPreferences
     // ikut kehapus) — itu cukup buat tujuannya, nggak perlu lebih permanen dari itu.
     // [UBAH, 27 Okt] SEJAK ai-proxy wajib login, device_id ini TURUN jadi sinyal TAMBAHAN doang
-    // (lihat planning: device_id gak boleh jadi identitas utama) — identitas SEBENARNYA sekarang
-    // dari user_id hasil verifikasi token di server (lihat edgePost() & ai-proxy/index.ts),
-    // bukan dari ID lokal kayak gini yang gampang ke-reset install ulang.
+    // — identitas SEBENARNYA sekarang dari user_id hasil verifikasi token di server (lihat
+    // buildRequest() & ai-proxy/index.ts), bukan dari ID lokal kayak gini yang gampang ke-reset.
+    // [27 Nov] Nama pref ("app_prefs") dan kuncinya ("ai_device_id") SENGAJA tidak diubah supaya ID
+    // instalasi yang sudah terkirim ke server tetap sama.
     private fun deviceId(): String {
         prefs.getString("ai_device_id", null)?.let { return it }
         val id = java.util.UUID.randomUUID().toString()
@@ -190,33 +134,14 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
         return id
     }
 
-    // [PECAH, 22 Nov] MODELS/modelIdx/currentModel()/rotateModel() pindah ke
-    // GeminiKeyModelRotation (lihat catatan lengkap + histori komentar deprecation
-    // gemini-2.0-flash di file itu) — di sini tinggal didelegasikan, nama & signature persis
-    // sama. `resetModel()` BARU (tidak ada sebelumnya) — ganti titik `modelIdx = 0` lama di
-    // call() yang sekarang tidak legal lagi (modelIdx di bawah ini `val` baca-saja, karena
-    // state-nya sekarang dipegang rotation, bukan di-assign bebas dari luar kelas itu).
-    private val MODELS = rotation.MODELS
-    private val modelIdx: Int get() = rotation.modelIdx
-    private fun currentModel() = rotation.currentModel()
-    private fun rotateModel() { rotation.rotateModel() }
-    private fun resetModel() { rotation.resetModel() }
-
-    private val json   = Json { ignoreUnknownKeys = true }
-    // [UBAH, 9 Nov — tahap 1 reliabilitas AI] Deadline Mind Map server direncanakan
-    // 55 detik. Beri ruang 75 detik untuk membaca response + 90 detik hard cap seluruh call,
-    // agar client tidak membatalkan request sebelum deadline server selesai.
-    // Timeout ini berlaku untuk jalur proxy dan BYOK Gemini.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(75, TimeUnit.SECONDS)
-        .callTimeout(90, TimeUnit.SECONDS)
-        .build()
-    private val BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+    private val json = Json { ignoreUnknownKeys = true }
+    // [UBAH, 27 Nov] Klien OkHttp sekarang dipakai bersama (AiHttpClient) — timeout-nya sama persis
+    // seperti dulu (connect 30s / read 75s / call 90s, lihat catatan di AiHttpClient.kt).
+    private val client get() = AiHttpClient.shared
 
     // ── Jalur default (bukan BYOK): edge function `ai-proxy` di Supabase ──────────────────────────
-    // Key Gemini/Groq/Cerebras bawaan cuma ada di secrets server (nggak pernah nyampe ke APK), dan
-    // rantai Gemini→Groq→Cerebras dijalankan server — dari sisi Kotlin cukup 1 kali panggil.
+    // Key provider bawaan cuma ada di secrets server (nggak pernah nyampe ke APK), dan rantai
+    // provider dijalankan server — dari sisi Kotlin cukup 1 kali panggil.
     //
     // [FIX 29 Sep] Versi sebelumnya bikin kegagalan mustahil dibaca:
     //  1. Status HTTP tidak pernah dicek. Balasan gateway Supabase ({"code":401,"message":"Invalid JWT"}
@@ -225,14 +150,9 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
     //  2. Balasan non-JSON (halaman HTML dari WiFi publik/ISP) melempar SerializationException mentah.
     //  3. `action` di request punya nilai default + encodeDefaults=false → "chat"/"embed" tidak pernah
     //     ikut terkirim (lihat komentar DTO di atas). Sekarang selalu eksplisit.
-    //  4. Kunci Supabase jenis baru (sb_publishable_...) BUKAN JWT. Kalau dikirim di header
-    //     Authorization: Bearer, gateway menolaknya "Invalid JWT" sebelum function jalan. [SAAT ITU]
-    //     kunci publishable hanya lewat header `apikey`; yang ikut jadi Bearer hanya kunci JWT lama.
-    //     [SUDAH TIDAK BERLAKU, lihat edgePost() di bawah, 27 Okt] Sejak ai-proxy wajib login,
-    //     Authorization SEKARANG SELALU token sesi user (bukan lagi kondisional berdasar bentuk
-    //     anon key) — dan ai-proxy di-deploy TANPA "Verify JWT" dimatikan lagi (verify_jwt platform
-    //     SEKARANG DINYALAKAN sebagai lapisan tambahan, karena Authorization sekarang selalu JWT
-    //     asli). Poin 4 ini dibiarkan di sini sebagai riwayat kenapa kodenya dulu begitu.
+    //  4. Kunci Supabase jenis baru (sb_publishable_...) BUKAN JWT. [SUDAH TIDAK BERLAKU, 27 Okt]
+    //     Sejak ai-proxy wajib login, Authorization SELALU token sesi user, dan verify_jwt platform
+    //     dinyalakan sebagai lapisan tambahan. Poin ini dibiarkan sebagai riwayat.
     /**
      * [FIX 30 Sep] Alamat Supabase dirapikan sebelum dipakai. Penyebab nyata yang ketemu lewat tes
      * koneksi sementara (fiturnya sudah dihapus lagi): SUPABASE_URL di build tertulis "https://https://xxxx.supabase.co"
@@ -270,11 +190,27 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
      * komentar di ai-proxy/index.ts. Kunci apikey (anon/publishable, identitas PROYEK Supabase)
      * tetap selalu dikirim seperti biasa — itu beda hal dari identitas USER di Authorization.
      *
-     * Jalur BYOK (allKeys terisi) TIDAK PERNAH lewat sini sama sekali (lihat call()/embed() di
-     * bawah) — jadi orang yang pakai API key sendiri TETAP tidak perlu login, cuma yang makan
+     * Jalur BYOK TIDAK PERNAH lewat sini sama sekali (AiEngine yang memilih, lihat defaultBackend()) — jadi orang yang pakai API key sendiri TETAP tidak perlu login, cuma yang makan
      * jatah AI gratis bawaan William yang sekarang wajib.
      */
     private suspend fun edgePost(payload: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val req = buildRequest(payload)
+        try {
+            client.newCall(req).execute().use { r -> r.code to (r.body?.string() ?: "") }
+        } catch (e: IOException) {
+            throw AiErrors.network(e, "AI")
+        }
+    }
+
+
+    /**
+     * [BARU, 27 Nov] Satu-satunya tempat yang membangun Request ke ai-proxy: cek konfigurasi, cek
+     * login, lalu pasang header. Dulu logika + teks pesan ini ditulis DUA kali (edgePost() dan
+     * callEdgeProxyStream(), yang sengaja disalin) — sekarang keduanya memanggil fungsi ini, jadi
+     * pesan error tidak bisa lagi berbeda diam-diam. Melempar [AiException]; pemanggil yang
+     * berbasis callbackFlow menangkapnya lalu close(e), pemanggil biasa membiarkannya naik.
+     */
+    private fun buildRequest(payload: String): Request {
         val key = BuildConfig.SUPABASE_ANON_KEY.trim()
         if (supabaseBaseUrl().isEmpty() || key.isBlank())
             throw AiException(AiFailure.CONFIG, "Layanan AI bawaan belum dikonfigurasi pada aplikasi ini.")
@@ -286,18 +222,13 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
                     "bisa dijaga per akun, bukan gampang disalahgunakan orang lain. Kalau tidak mau " +
                     "login, isi API key Gemini/Groq/dll. milik sendiri di Pengaturan > Lanjutan."
             )
-        val req = try {
+        return try {
             Request.Builder().url(edgeUrl)
                 .header("apikey", key)
                 .header("Authorization", "Bearer $accessToken")
                 .post(payload.toRequestBody("application/json".toMediaType())).build()
         } catch (e: IllegalArgumentException) {
             throw AiException(AiFailure.CONFIG, "Alamat atau kunci server AI pada aplikasi ini tidak valid.")
-        }
-        try {
-            client.newCall(req).execute().use { r -> r.code to (r.body?.string() ?: "") }
-        } catch (e: IOException) {
-            throw AiErrors.network(e, "AI")
         }
     }
 
@@ -337,6 +268,10 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
         }
     }
 
+    /** Titik masuk 8 fitur AI dari [PromptedAiBackend] ke ai-proxy. */
+    override suspend fun complete(messages: List<Pair<String, String>>, sys: String, maxTokens: Int, feature: String, thinkingLevel: String?): String =
+        callEdgeProxy(messages, sys, maxTokens, feature, thinkingLevel)
+
     private suspend fun callEdgeProxy(
         messages: List<Pair<String, String>>, sys: String, maxTokens: Int, feature: String, thinkingLevel: String? = null
     ): String {
@@ -361,36 +296,15 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
 
     // ── [BARU, 14-15 Nov — streaming native Diskusi, lihat project doc
     // audit-rencana-streaming-checkpoint-14nov2026.md] Jalur streaming utk fitur chat (Diskusi)
-    // SAJA — dipanggil HANYA dari AiEngine.chatStream, HANYA kalau tidak ada BYOK aktif (cabang
-    // BYOK di AiEngine.chatStream numpang call() lama lewat backendFor(), tidak pernah sampai ke
-    // sini). 7 fungsi fitur lain (summarize, mindMap, dst) TIDAK tersentuh sama sekali oleh
-    // perubahan ini — tetap 100% lewat complete()/call()/callEdgeProxy() di atas, byte-per-byte
-    // sama seperti sebelum fitur ini ada.
-    //
-    // Method ini sengaja tidak mengecek currentKey() sendiri di jalur utamanya (beda dari
-    // call()/embed() di atas) karena pemanggil (AiEngine.chatStream) sudah memastikan BYOK tidak
-    // aktif sebelum pernah memanggil method publik chatStream() di bawah — TAPI tetap dijaga
-    // defensif: kalau suatu saat dipanggil pada instance GeminiService yang overrideKey-nya
-    // terisi (seharusnya tidak pernah lewat jalur normal), fallback ke call() lama dibungkus
-    // jadi Flow satu-kali-pancar, SUPAYA perilakunya tetap benar (sekadar tidak streaming
-    // beneran) daripada diam-diam mengirim API key BYOK ke ai-proxy (yang jelas salah). ──
-    fun chatStream(
-        messages: List<Pair<String, String>>, sys: String, maxTokens: Int, thinkingLevel: String?
-    ): Flow<ChatStreamEvent> {
-        if (currentKey().isNotBlank()) {
-            return flow {
-                val text = call(messages, sys, maxTokens = maxTokens, feature = "chat", thinkingLevel = thinkingLevel)
-                emit(ChatStreamEvent.Delta(text = text, provider = "gemini", model = "non-streaming"))
-                emit(ChatStreamEvent.Done(provider = "gemini", model = "non-streaming", finishReason = "buffered", outputCharacters = text.length))
-            }
-        }
-        return callEdgeProxyStream(messages, sys, maxTokens, thinkingLevel)
-    }
-
+    // SAJA — dipanggil HANYA dari AiEngine.chatStream, HANYA kalau tidak ada BYOK aktif.
+    // 7 fitur AI lain (summarize, mindMap, dst) tetap lewat complete()/callEdgeProxy().
+    // [UBAH, 27 Nov] Dulu ada pembungkus chatStream() yang mengecek currentKey() lalu jatuh ke
+    // call() Gemini kalau ada key BYOK — pengecekan itu dipindah ke AiEngine (yang memutuskan
+    // proxy vs Gemini langsung), jadi kelas ini tidak perlu tahu soal key sama sekali. ──
     /**
      * [BARU, 14-15 Nov] Versi streaming dari callEdgeProxy() di atas — BUKAN memanggil edgePost()
      * yang ada (itu baca body LENGKAP sekali jalan lewat .string(), berlawanan total dengan
-     * tujuan streaming), tapi membangun Request yang sama lalu membaca body-nya BERTAHAP per
+     * tujuan streaming), tapi memakai buildRequest() yang sama lalu membaca body-nya BERTAHAP per
      * baris lewat BufferedSource — mengikuti kontrak event yang sama persis dengan yang dikirim
      * ai-proxy/streaming/handler.ts (status/delta/reset/done/error/ping, dikonfirmasi langsung
      * ke source live 14 Nov, lihat project doc §2/§3).
@@ -409,29 +323,9 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
      * (withContext akan menunda, bukan berjalan bersamaan), sehingga pembatalan di tengah jalan
      * tidak akan pernah terdaftar tepat waktu.
      */
-    private fun callEdgeProxyStream(
+    fun chatStream(
         messages: List<Pair<String, String>>, sys: String, maxTokens: Int, thinkingLevel: String?
     ): Flow<ChatStreamEvent> = callbackFlow {
-        val key = BuildConfig.SUPABASE_ANON_KEY.trim()
-        if (supabaseBaseUrl().isEmpty() || key.isBlank()) {
-            close(AiException(AiFailure.CONFIG, "Layanan AI bawaan belum dikonfigurasi pada aplikasi ini."))
-            return@callbackFlow
-        }
-        // Pesan identik dengan edgePost() di atas — SENGAJA disalin, bukan dipanggil lewat
-        // edgePost() (yang baca .string() sekali jalan, tidak cocok dipakai di sini sama sekali).
-        val accessToken = SupabaseAuthManager.currentUser.value?.accessToken
-        if (accessToken == null) {
-            close(
-                AiException(
-                    AiFailure.LOGIN_REQUIRED,
-                    "Fitur AI bawaan sekarang butuh masuk (login) dulu dengan akun Google — buka " +
-                        "Pengaturan > Akun, lalu \"Masuk dengan Google\". Ini supaya jatah AI gratisnya " +
-                        "bisa dijaga per akun, bukan gampang disalahgunakan orang lain. Kalau tidak mau " +
-                        "login, isi API key Gemini/Groq/dll. milik sendiri di Pengaturan > Lanjutan."
-                )
-            )
-            return@callbackFlow
-        }
         val payload = json.encodeToString(
             EdgeChatReq(
                 action = "chat",
@@ -445,12 +339,9 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
             )
         )
         val request = try {
-            Request.Builder().url(edgeUrl)
-                .header("apikey", key)
-                .header("Authorization", "Bearer $accessToken")
-                .post(payload.toRequestBody("application/json".toMediaType())).build()
-        } catch (e: IllegalArgumentException) {
-            close(AiException(AiFailure.CONFIG, "Alamat atau kunci server AI pada aplikasi ini tidak valid."))
+            buildRequest(payload)
+        } catch (e: AiException) {
+            close(e)
             return@callbackFlow
         }
         val call = client.newCall(request)
@@ -533,7 +424,10 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
         }
     }
 
-    private suspend fun embedViaEdgeProxy(texts: List<String>, taskType: String): List<List<Float>> {
+
+    /** Embedding lewat ai-proxy (action="embed", model dipilih server). Daftar kosong = hasil kosong tanpa request. */
+    suspend fun embed(texts: List<String>, taskType: String): List<List<Float>> {
+        if (texts.isEmpty()) return emptyList()
         val payload = json.encodeToString(EdgeEmbedReq(action = "embed", texts = texts, taskType = taskType, deviceId = deviceId()))
         val (code, body) = edgePost(payload)
         if (code in 200..299) {
@@ -557,179 +451,5 @@ class GeminiService(context: Context, private val overrideKey: String? = null) :
             try { return json.decodeFromString<AiUsageStatsResp>(body) } catch (e: IllegalArgumentException) { /* jatuh ke error di bawah */ }
         }
         return AiUsageStatsResp(error = edgeMessage(body) ?: "Gagal mengambil statistik (HTTP $code).")
-    }
-
-    private suspend fun call(
-        messages: List<Pair<String, String>>,
-        sys: String = AiPrompts.SYSTEM,
-        retry: Int = 0,
-        maxTokens: Int = 1500,
-        feature: String = "",
-        thinkingLevel: String? = null
-    ): String = withContext(Dispatchers.IO) {
-        val key = currentKey()
-        if (key.isBlank()) return@withContext callEdgeProxy(messages, sys, maxTokens, feature, thinkingLevel)
-        val model = currentModel()
-        val req = GeminiReq(
-            contents = messages.map { (r, t) ->
-                GContent(if (r == "assistant") "model" else "user", listOf(GPart(t)))
-            },
-            systemInstruction = GSysInstr(listOf(GPart(sys))),
-            generationConfig  = GConfig(maxOutputTokens = maxTokens, thinkingConfig = thinkingConfigFor(model, thinkingLevel))
-        )
-        val body = json.encodeToString(req).toRequestBody("application/json".toMediaType())
-        val resp = try {
-            client.newCall(
-                Request.Builder().url("$BASE/$model:generateContent?key=$key").post(body).build()
-            ).execute()
-        } catch (e: IOException) {
-            // [FIX] execute() wajib dibungkus — tanpa itu exception mentah OkHttp (mis. "Unable to
-            // resolve host ...") yang nyampe ke UI. Sekarang dibedakan: DNS / timeout / TLS / lainnya.
-            throw AiErrors.network(e, "Gemini")
-        }
-        val code = resp.code
-        val respStr = resp.body?.string() ?: throw AiException(AiFailure.RESPONSE, "Respons kosong dari server Gemini.")
-        if (code == 429) {
-            // [FIX] `retry` dulu dibandingkan ke `allKeys.size` doang, padahal dia juga naik
-            // pas rotasi MODEL (bukan cuma rotasi key) — akibatnya kalau ada >1 model per key,
-            // budget retry abis duluan SEBELUM semua key kebagian dicoba (nyerah prematur padahal
-            // masih ada key valid yang belum sempet dites). Budget yang benar itu MODELS×keys
-            // (jumlah kombinasi key×model unik), bukan cuma jumlah key.
-            val maxAttempts = MODELS.size * allKeys.size
-            if (retry + 1 >= maxAttempts) throw AiException(AiFailure.QUOTA, "Semua model dan key sedang rate limit. Coba lagi dalam beberapa menit.")
-            if (modelIdx < MODELS.size - 1) rotateModel() else { rotateKey(); resetModel() }
-            return@withContext call(messages, sys, retry + 1, maxTokens, feature, thinkingLevel)
-        }
-        val parsed = try { json.decodeFromString<GeminiResp>(respStr) } catch (e: IllegalArgumentException) {
-            throw if (code in 200..299) AiException(AiFailure.RESPONSE, "Respons Gemini tidak dapat dibaca (HTTP $code).") else AiErrors.http(code, "Gemini")
-        }
-        val err = parsed.error
-        if (err != null) {
-            // [FIX] 404 (model tidak ada / tidak dilayani untuk key ini) dan 503 (model kelebihan beban)
-            // dulu langsung nyerah — beda dari 429 yang sudah rotasi. Sekarang coba model berikutnya dulu.
-            if ((code == 404 || code == 503) && modelIdx < MODELS.size - 1) {
-                rotateModel()
-                return@withContext call(messages, sys, retry + 1, maxTokens, feature, thinkingLevel)
-            }
-            throw geminiError(code, err)
-        }
-        if (code !in 200..299) throw AiErrors.http(code, "Gemini")
-        val cand = parsed.candidates?.firstOrNull()
-        val text = cand?.content?.parts?.firstOrNull { it.thought != true && !it.text.isNullOrBlank() }?.text
-        if (text != null) return@withContext text
-        throw AiException(
-            AiFailure.RESPONSE,
-            when {
-                parsed.promptFeedback?.blockReason != null || cand?.finishReason == "SAFETY" ->
-                    "Permintaan diblokir oleh filter keamanan Gemini. Ubah isi teks, lalu coba lagi."
-                cand?.finishReason == "MAX_TOKENS" ->
-                    "Respons Gemini terpotong sebelum jawaban selesai (batas token tercapai). Coba lagi atau persingkat teks."
-                else -> "Model tidak mengembalikan respons. Coba lagi."
-            }
-        )
-    }
-
-    /** [BARU] Embedding buat RAG (Diskusi grounded) — model gemini-embedding-001 (confirmed
-     * dari dokumentasi resmi, bukan tebakan), endpoint batchEmbedContents biar 1 panggilan
-     * buat banyak chunk sekaligus (bukan 1 chunk = 1 call, ngirit kuota). Numpang PERSIS
-     * infrastruktur rotasi key yang udah ada (currentKey/rotateKey) — otomatis kepakein
-     * semua akun yang udah dikonfigurasi user, gak ada mekanisme rotasi baru yang perlu dibikin.
-     *
-     * [taskType] WAJIB beda antara nyimpen materi ("RETRIEVAL_DOCUMENT") vs nyari lewat
-     * pertanyaan user ("RETRIEVAL_QUERY") — dua konstanta itu confirmed dari dokumentasi resmi
-     * (TaskType enum), model-nya emang didesain beda cara embed teks "dokumen yang disimpen"
-     * vs "query buat nyari", ngasih taskType yang salah bikin hasil pencarian kurang akurat.
-     *
-     * outputDimensionality dipangkas ke 768 (dari default 3072-dimensi model ini) — app nyimpen
-     * embedding-nya LOKAL sebagai JSON biasa, vektor 3072 kegedean buat itu (~30-45KB PER
-     * CHUNK kalau gak dipangkas). Model ini pakai Matryoshka Representation Learning (MRL,
-     * confirmed dari dokumentasi resmi) — didesain justru buat dipotong gini tanpa ngerusak
-     * kualitas semantik secara signifikan, beda dari sekadar motong vektor sembarang model. */
-    suspend fun embed(texts: List<String>, taskType: String, retry: Int = 0): List<List<Float>> = withContext(Dispatchers.IO) {
-        if (texts.isEmpty()) return@withContext emptyList()
-        val key = currentKey()
-        if (key.isBlank()) return@withContext embedViaEdgeProxy(texts, taskType)
-        val model = "gemini-embedding-001"
-        val req = GEmbedRequest(
-            requests = texts.map { t ->
-                GEmbedContentRequest(
-                    model = "models/$model",
-                    content = GEmbedContent(listOf(GPart(t))),
-                    embedContentConfig = GEmbedConfig(taskType = taskType, outputDimensionality = 768)
-                )
-            }
-        )
-        val body = json.encodeToString(req).toRequestBody("application/json".toMediaType())
-        val resp = try {
-            client.newCall(
-                Request.Builder().url("$BASE/$model:batchEmbedContents?key=$key").post(body).build()
-            ).execute()
-        } catch (e: IOException) {
-            throw AiErrors.network(e, "Gemini")
-        }
-        val code = resp.code
-        val respStr = resp.body?.string() ?: throw AiException(AiFailure.RESPONSE, "Respons kosong dari server Gemini.")
-        if (code == 429) {
-            if (retry < allKeys.size) { rotateKey(); return@withContext embed(texts, taskType, retry + 1) }
-            throw AiException(AiFailure.QUOTA, "Semua key sedang rate limit untuk embedding. Coba lagi dalam beberapa menit.")
-        }
-        val parsed = try { json.decodeFromString<GEmbedResponse>(respStr) } catch (e: IllegalArgumentException) {
-            throw if (code in 200..299) AiException(AiFailure.RESPONSE, "Respons embedding Gemini tidak dapat dibaca (HTTP $code).") else AiErrors.http(code, "Gemini")
-        }
-        val err = parsed.error
-        if (err != null) throw geminiError(code, err)
-        parsed.embeddings?.map { it.values } ?: throw AiException(AiFailure.RESPONSE, "Model tidak mengembalikan embedding. Coba lagi.")
-    }
-
-    /** Satu-satunya titik masuk fitur AI bawaan kelas induk [PromptedAiBackend] ke Gemini (rotasi key/model + fallback ai-proxy ada di call()). */
-    override suspend fun complete(messages: List<Pair<String, String>>, sys: String, maxTokens: Int, feature: String, thinkingLevel: String?): String =
-        call(messages, sys, maxTokens = maxTokens, feature = feature, thinkingLevel = thinkingLevel)
-
-    /**
-     * [BARU, 13 Nov] `thinkingLevel` ("low"/"medium"/"high", dari AiEngine.chatThinkingLevel)
-     * HANYA valid dikirim ke model Gemini 3+ — dikonfirmasi LANGSUNG dari dokumentasi resmi
-     * generateContent (ai.google.dev/api/generate-content, GenerationConfig.ThinkingConfig):
-     * field "thinkingLevel" "Recommended for Gemini 3 or later models. Use with earlier models
-     * results in an error." MODELS di atas MENCAMPUR generasi (gemini-2.5-flash,
-     * gemini-2.5-flash-lite DULUAN, gemini-3.5-flash-lite di urutan TERAKHIR sebagai cadangan —
-     * lihat rotateModel()), dan model yang dicoba bisa beda-beda antar percobaan (429/404/503).
-     * Kalau field ini dipaksa ikut utk SEMUA model, percobaan ke model 2.5 pasti error duluan
-     * (bukan cuma diabaikan) — jadi SENGAJA dikosongkan sama sekali kalau model yang lagi
-     * dicoba bukan generasi 3. Efeknya: pilihan level thinking user "kelewat" pas kebetulan
-     * giliran jatuh ke model 2.5 (yang justru paling sering dicoba DULUAN di app ini — lihat
-     * urutan MODELS), BUKAN bikin Diskusi gagal total — trade-off yang jauh lebih aman daripada
-     * memaksakan & menjamin error.
-     */
-    private fun thinkingConfigFor(model: String, level: String?): GThinkingConfig? {
-        if (level.isNullOrBlank() || !model.startsWith("gemini-3")) return null
-        return GThinkingConfig(thinkingLevel = level.uppercase())
-    }
-
-    /**
-     * [FIX] Menggantikan cleanError() lama yang mencocokkan potongan kata pada pesan mentah. Bug-nya:
-     * `raw.contains("rate")` juga cocok dengan "gene-RATE-Content", jadi error 404 model Gemini
-     * ("...is not supported for generateContent") tampil sebagai "Kuota API habis sementara. Sedang
-     * mencoba model cadangan..." — salah diagnosis, dan sebenarnya tidak ada model cadangan yang dicoba.
-     * Sekarang diputuskan dari status HTTP + `status` bawaan Google (RESOURCE_EXHAUSTED, NOT_FOUND, dst.).
-     */
-    private fun geminiError(code: Int, err: GError): AiException {
-        val status = err.status
-        val msg = err.message
-        return when {
-            code == 429 || status == "RESOURCE_EXHAUSTED" ->
-                AiException(AiFailure.QUOTA, "Kuota Gemini habis atau dibatasi sementara. Coba lagi dalam beberapa menit.")
-            msg.contains("API key not valid", ignoreCase = true) || msg.contains("API_KEY_INVALID", ignoreCase = true) ->
-                AiException(AiFailure.AUTH, "API key Gemini tidak valid. Periksa kembali di Pengaturan > Fitur Lanjutan.")
-            code == 401 || code == 403 || status == "UNAUTHENTICATED" || status == "PERMISSION_DENIED" ->
-                AiException(AiFailure.AUTH, "API key Gemini ditolak atau tidak memiliki akses ke model ini (HTTP $code).")
-            code == 404 || status == "NOT_FOUND" ->
-                AiException(AiFailure.MODEL, "Model Gemini tidak ditemukan atau tidak tersedia untuk key ini (HTTP $code).")
-            code == 503 || status == "UNAVAILABLE" ->
-                AiException(AiFailure.SERVER, "Server Gemini sedang sibuk. Coba lagi dalam beberapa saat.")
-            code in 500..599 ->
-                AiException(AiFailure.SERVER, "Server Gemini sedang mengalami gangguan (HTTP $code).")
-            else ->
-                AiException(AiFailure.SERVER, "Gemini menolak permintaan (HTTP $code${if (msg.isNotBlank()) ": ${msg.take(100)}" else ""}).")
-        }
     }
 }

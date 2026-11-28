@@ -64,7 +64,7 @@ data class NewChapterPrompt(
 
 // [BARU, 11 Nov — "PLANNING IMPLEMENTASI RKR: PERBAIKAN RAG, CHUNKING, DAN AUTOMATIC EMBEDDING"
 // §3B] Dipakai reindexMaterial() buat validasi embedding sebelum index lama diganti. 768 sama
-// persis kayak outputDimensionality yang diminta GeminiService.embed() (jalur BYOK) dan ai-proxy
+// persis kayak outputDimensionality yang diminta GeminiDirectBackend.embed() (jalur BYOK) dan ai-proxy
 // embedGemini() (jalur shared-key) — lihat network/GeminiService.kt — BUKAN angka tebakan.
 private const val EXPECTED_EMBEDDING_DIMENSIONS = 768
 
@@ -714,7 +714,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // [KOREKSI, 11 Nov — "PLANNING IMPLEMENTASI RKR: PERBAIKAN RAG, CHUNKING, DAN
             // AUTOMATIC EMBEDDING" §3B] DULU embedding yang hilang/rusak cuma DIFILTER
             // (vectors.getOrElse(idx){emptyList()} lalu .filter{isNotEmpty()}) — jadi kegagalan
-            // SEBAGIAN (mis. 8 dari 10 potongan berhasil di-embed, GeminiService.embedViaEdgeProxy
+            // SEBAGIAN (mis. 8 dari 10 potongan berhasil di-embed, AiProxyClient.embed
             // cuma ngecek embeddings.isNotEmpty(), BUKAN jumlahnya cocok vs texts.size — lihat
             // network/GeminiService.kt) tetap lolos dan MENGGANTI index lama yang lengkap dengan
             // yang baru tapi bolong. Index RAG materi ini jadi "setengah jadi" permanen sampai
@@ -794,7 +794,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // [BARU] Level thinking Gemini yang dipilih user ("low"/"medium"/"high", null = Default) —
     // dibungkus StateFlow di sini biar Compose bisa collectAsStateWithLifecycle, tapi disimpan
     // di AiEngine (SharedPreferences) supaya tetap kepilih tiap buka app. HANYA berlaku ke
-    // Gemini (lihat GeminiService.thinkingConfigFor) — provider lain (Groq/Cerebras/Custom di
+    // Gemini (lihat GeminiDirectBackend.thinkingConfigFor) — provider lain (Groq/Cerebras/Custom di
     // Pengaturan > Lanjutan) mengabaikannya sepenuhnya, sesuai keputusan eksplisit William.
     private val _chatThinkingLevel = MutableStateFlow(ai.chatThinkingLevel)
     val chatThinkingLevel: StateFlow<String?> = _chatThinkingLevel

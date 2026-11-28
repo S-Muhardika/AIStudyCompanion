@@ -3,7 +3,7 @@ package com.ruangkerja.companion.network
 // [BARU, 14-15 Nov — permintaan William: streaming native Diskusi + checkpoint/fallback
 // antar-provider, lihat project doc audit-rencana-streaming-checkpoint-14nov2026.md] Model
 // Kotlin INTERNAL (bukan DTO mentah) buat event SSE yang dikirim ai-proxy — sengaja dipisah
-// dari bentuk JSON mentahnya (lihat parseSseEvent di GeminiService.kt) biar pemanggil (AiEngine,
+// dari bentuk JSON mentahnya (lihat parseSseEvent di AiProxyClient.kt) biar pemanggil (AiEngine,
 // AppViewModel) tidak perlu tahu bentuk wire SSE sama sekali, cuma tahu 6 kemungkinan ini.
 //
 // SCOPE (dikonfirmasi William 14 Nov): HANYA jalur default/shared-key (non-BYOK). Kalau BYOK

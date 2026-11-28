@@ -5,34 +5,18 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [PECAH, 22 Nov — Kelompok B audit SOLID] Rotasi key BYOK (allKeys/keyIdx/currentKey/rotateKey)
- * + rotasi model Gemini (MODELS/modelIdx/currentModel/rotateModel/resetModel) — TADINYA properti
- * `private` langsung di dalam GeminiService sendiri, dipisah ke kelas sendiri ini murni biar
- * GeminiService fokus ke TRANSPORT (panggil edge-proxy/Gemini langsung) + aturan bisnis kecil
- * (gating thinkingLevel, mapping error), bukan lagi juga megang STATE rotasi (SRP). Ini bagian
- * PERTAMA dari rekomendasi Kelompok B item #6 audit SOLID ("pisah transport dari business-logic
- * kecilnya; rotasi key/model jadi state holder sendiri") — bagian KEDUA (pisah transport vs
- * business-rule di GeminiService sendiri) SENGAJA BELUM dikerjakan ronde ini, ditunda ronde
- * terpisah karena lebih berisiko (fungsi error-mapping `edgeFailure()`/`geminiError()` dipakai
- * silang oleh jalur edge-proxy & jalur langsung-ke-Gemini, butuh fokus sendiri — konsisten dengan
- * rekomendasi audit "Kelompok B dikerjakan 1 file per ronde", bukan disapu sekaligus).
+ * + rotasi model Gemini (MODELS/modelIdx/currentModel/rotateModel/resetModel). Tadinya properti
+ * `private` di dalam GeminiService; dipisah supaya state rotasi punya kelas sendiri (SRP).
+ * `modelIdx` adalah `val` dengan setter privat: state rotasi model hanya boleh diubah lewat
+ * `rotateModel()`/`resetModel()`, tidak di-assign bebas dari luar.
  *
- * Isi/urutan logic DISALIN APA ADANYA dari GeminiService.kt, nol ubahan perilaku — GeminiService
- * tetap punya properti/fungsi privat dengan nama PERSIS SAMA (`allKeys`, `currentKey()`,
- * `rotateKey()`, `MODELS`, `modelIdx`, `currentModel()`, `rotateModel()`), tinggal didelegasikan
- * ke satu instance kelas ini (`rotation`) — jadi badan `call()`/`embed()`/`chatStream()` di
- * GeminiService.kt TIDAK PERLU diubah SAMA SEKALI, kecuali SATU titik (`modelIdx = 0` lama di
- * dalam `call()`) yang diganti jadi `resetModel()`: `modelIdx` di sini sekarang `val` dengan
- * setter privat (bukan `var` bebas-assign seperti sebelumnya) — assignment langsung dari luar
- * kelas ini jadi tidak legal lagi, yang justru SENGAJA (state rotasi model seharusnya cuma
- * diubah lewat `rotateModel()`/`resetModel()`, bukan di-assign bebas dari luar — perbaikan
- * encapsulation kecil yang nempel gratis di refactor ini, nol perubahan perilaku: hasil akhirnya
- * sama persis, cuma titik mana yang boleh mengubahnya yang lebih terkontrol sekarang).
+ * [27 Nov — langkah 2 audit penamaan] GeminiService sendiri sudah dipecah: pemakai kelas ini
+ * sekarang GeminiDirectBackend (jalur langsung ke Gemini), sedangkan jalur ai-proxy pindah ke
+ * AiProxyClient dan tidak memakai rotasi sama sekali. Isi kelas ini tidak berubah.
  *
- * `context` di constructor HANYA dipakai buat satu hal: baca SharedPreferences "app_prefs"
- * (nama file sama yang GeminiService sendiri juga pakai buat `deviceId()` — dua instance
- * `getSharedPreferences("app_prefs", ...)` di dua kelas terpisah ini AMAN & BUKAN duplikasi
- * data, karena Android men-cache SharedPreferences per nama-file per proses: keduanya memang
- * menunjuk ke penyimpanan fisik yang SAMA, cuma dua pegangan Kotlin yang berbeda).
+ * `context` hanya dipakai membaca SharedPreferences "app_prefs" (file yang sama dengan yang
+ * dipakai AiProxyClient.deviceId()). Dua pegangan Kotlin ke file yang sama itu aman: Android
+ * men-cache SharedPreferences per nama-file per proses, jadi penyimpanannya tetap satu.
  */
 internal class GeminiKeyModelRotation(context: Context, private val overrideKey: String?) {
 
@@ -42,7 +26,7 @@ internal class GeminiKeyModelRotation(context: Context, private val overrideKey:
     // bawaan, dari local.properties). Key bawaan sekarang cuma ada di Supabase secrets, jadi
     // TIDAK ADA LAGI di client — allKeys sekarang murni buat jalur BYOK doang (overrideKey dari
     // Settings > Lanjutan, atau pref lama gemini_api_key). Kosong = nggak ada BYOK aktif =
-    // call()/embed() di GeminiService otomatis lewat callEdgeProxy()/embedViaEdgeProxy().
+    // AiEngine.defaultBackend() otomatis memakai AiProxyClient (ai-proxy).
     val allKeys: List<String>
         get() {
             if (!overrideKey.isNullOrBlank()) return listOf(overrideKey)

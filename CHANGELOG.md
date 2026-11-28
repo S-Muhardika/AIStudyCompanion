@@ -11,6 +11,14 @@ Posisi file ini: ROOT project (sejajar `build.gradle`/`settings.gradle`), bukan 
 `app/src/main/kotlin/...` — pindah ke sini 13 Okt setelah ketauan struktur root sebenarnya
 (pengiriman 11 Okt sempat naruhnya salah tempat, di dalam folder source).
 
+## 28 November 2026 — companion-v2.2.69-20261128 (PECAH: langkah 2 audit penamaan, TIDAK DIUJI DI COMPILER)
+- UBAH: `network/GeminiService.kt` dipecah jadi `AiProxyClient.kt` (edge function `ai-proxy`: DTO, HTTP, SSE streaming, embed, statistik pemakaian, deviceId) dan `GeminiDirectBackend.kt` (Gemini langsung dengan key milik user: DTO Gemini, rotasi key/model, thinkingConfig, mapping error). Nama DTO/field JSON dan kunci pref `ai_device_id` tidak berubah.
+- UBAH: pilihan "pakai ai-proxy atau Gemini langsung" pindah dari dalam `GeminiService` ke `AiEngine.defaultBackend()`; aturannya sama (ada key BYOK/pref lama → langsung, kosong → ai-proxy).
+- BARU: `network/AiHttpClient.kt` — satu klien OkHttp bersama (timeout sama: 30/75/90 detik). Dulu tiap panggilan BYOK membuat klien baru.
+- UBAH: pembuatan request ke ai-proxy (cek konfigurasi, cek login, header) dipusatkan di `AiProxyClient.buildRequest()`; sebelumnya disalin dua kali (`edgePost` dan stream). `AiUsageDebugActivity` memakai `AiProxyClient`.
+- Satu perbedaan kecil yang disengaja: `GeminiDirectBackend` tanpa key melempar `AiException(CONFIG)` alih-alih diam-diam lari ke ai-proxy; lewat `AiEngine` jalur itu tidak pernah terpanggil.
+- `GeminiService.kt` dikosongkan, bukan dihapus (hapus manual). Komentar yang menyebut `GeminiService` ikut disesuaikan. Sumber: `claude/audit-langkah2-pecah-geminiservice-28nov2026.md`.
+
 ## 27 November 2026 — companion-v2.2.68-20261127 (RENAME: langkah 1 audit penamaan, TIDAK DIUJI DI COMPILER)
 - UBAH: `network/CalendarService.kt` → `network/DeviceCalendarService.kt` (`object CalendarService` → `DeviceCalendarService`; hanya mengurus kalender di perangkat, beda dari `GoogleCalendarService`). Pemanggil di `AppViewModel` ikut diubah (satu import, empat pemakaian).
 - UBAH: `util/ChapterNamer.kt` → `util/DraftNaming.kt` (isinya nama Bab usulan dan judul tampilan draft; nama fungsi tidak berubah, jadi pemanggil tidak perlu diubah).

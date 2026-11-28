@@ -94,7 +94,7 @@ class OpenAiCompatibleService(
         val respStr = resp.body?.string() ?: throw AiException(AiFailure.RESPONSE, "Respons kosong dari $providerLabel")
 
         if (code == 429) {
-            // [FIX] sama kayak bug di GeminiService.call() — `retry` ke-pakai bareng buat rotasi
+            // [FIX] sama kayak bug di GeminiDirectBackend.call() — `retry` ke-pakai bareng buat rotasi
             // model MAUPUN key, tapi dibandingkan ke `keys.size` doang. Kalau modelnya >1,
             // budget abis sebelum semua key sempet dicoba. Budget yang bener: models×keys.
             val maxAttempts = models.size * keys.size
@@ -130,7 +130,7 @@ class OpenAiCompatibleService(
     /**
      * Satu-satunya titik masuk fitur AI kelas induk [PromptedAiBackend] ke penyedia kompatibel-OpenAI ini.
      * [UBAH, 25 Okt] Parameter `feature` ditambahkan di PromptedAiBackend buat kebutuhan ai-proxy (lihat
-     * AiEngine.kt/GeminiService.kt) — di sini SENGAJA tidak dipakai: jalur BYOK manggil provider asli
+     * AiEngine.kt/AiProxyClient.kt) — di sini SENGAJA tidak dipakai: jalur BYOK manggil provider asli
      * LANGSUNG pakai key milik user sendiri, bukan lewat ai-proxy, jadi urutan provider per fitur yang
      * diatur di situ tidak relevan buat jalur ini.
      */

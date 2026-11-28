@@ -13,7 +13,7 @@ interface AiBackend {
     suspend fun summarize(text: String): String
     // [UBAH, 13 Nov — permintaan William: pilih level thinking Gemini di Diskusi] thinkingLevel
     // null = "Default" (biarkan model pakai defaultnya sendiri). HANYA benar-benar dipakai oleh
-    // GeminiService (lihat thinkingConfigFor di sana) — OpenAiCompatibleService (Groq/Cerebras/
+    // GeminiDirectBackend (lihat thinkingConfigFor di sana) — OpenAiCompatibleService (Groq/Cerebras/
     // Custom BYOK) mengabaikannya sepenuhnya, SESUAI keputusan eksplisit William (reasoning
     // effort 1 model, BUKAN pemilihan model lain).
     suspend fun chat(history: List<Pair<String, String>>, ctx: String?, thinkingLevel: String? = null): String
@@ -27,14 +27,14 @@ interface AiBackend {
 
 /**
  * Delapan fitur AI yang SAMA untuk semua backend. [DIGABUNG, audit duplikasi 2 Okt] Dulu fungsi-fungsi ini
- * (summarize … chaptersFromText) ditulis dua kali persis sama di GeminiService dan OpenAiCompatibleService:
+ * (summarize … chaptersFromText) ditulis dua kali persis sama di GeminiService (kini AiProxyClient/GeminiDirectBackend) dan OpenAiCompatibleService:
  * prompt, system prompt, DAN batas token (4000/2000/2500) harus diubah di dua tempat, dan kalau lupa satu,
  * jalur bawaan dan jalur API key sendiri diam-diam berbeda perilaku. Sekarang semuanya di sini; subclass
  * cukup menyediakan [complete] = cara memanggil modelnya.
  */
 abstract class PromptedAiBackend : AiBackend {
     // [UBAH, 25 Okt] Tambah parameter `feature` — nama fitur yang manggil, dikirim APA ADANYA
-    // sampai ke edge function `ai-proxy` (lihat GeminiService.callEdgeProxy/EdgeChatReq).
+    // sampai ke edge function `ai-proxy` (lihat AiProxyClient.callEdgeProxy/EdgeChatReq).
     // Alasannya: ai-proxy sekarang perlu tau fitur mana yang manggil (mind map vs lainnya)
     // buat milih urutan provider yang beda (lihat catatan di index.ts), dan nebak dari
     // maxTokens SENGAJA dihindari (gampang ketuker kalau budget token fitur lain ikut
@@ -45,7 +45,7 @@ abstract class PromptedAiBackend : AiBackend {
     // lewat jalur chat() di bawah; 7 override lain (summarize, mindMap, dst.) sama sekali TIDAK
     // berubah pemanggilannya, otomatis lewat null lewat default parameter. Kenapa ditaruh di
     // complete() yang dipakai bersama (bukan bikin fungsi completeChat() terpisah): supaya
-    // GeminiService cukup override SATU fungsi complete() seperti sebelumnya, bukan dua.
+    // tiap backend cukup override SATU fungsi complete() seperti sebelumnya, bukan dua.
     protected abstract suspend fun complete(messages: List<Pair<String, String>>, sys: String, maxTokens: Int, feature: String, thinkingLevel: String? = null): String
 
     override suspend fun summarize(text: String): String =
@@ -112,8 +112,8 @@ data class AiCustomConfig(val provider: AiProvider, val key: String, val baseUrl
  * BuildConfig/local.properties, ke-bundle plain-text di APK & bisa diekstrak lewat decompile;
  * lihat diskusi keamanan 18 Sep). Edge function-nya sendiri yang memilih provider, mengurutkan
  * fallback, dan merotasi key di server (daftar & urutannya ada di ai-proxy/index.ts, BUKAN di
- * Kotlin); dari sisi Kotlin, jalur default cukup 1 panggilan ke geminiSvc (lihat
- * GeminiService.callEdgeProxy/embedViaEdgeProxy) — nggak ada chain provider di sini.
+ * Kotlin); dari sisi Kotlin, jalur default cukup 1 panggilan ke defaultBackend() (lihat
+ * AiProxyClient.callEdgeProxy/embed) — nggak ada chain provider di sini.
  * [UPDATE, 27 Nov — audit penamaan] Sebelumnya KDoc ini menyebut "Gemini→Groq→Cerebras"; itu
  * sudah usang sejak ai-proxy diperluas ke banyak provider (lihat claude/keputusan-implementasi-ai-proxy-04nov2026.md).
  *
@@ -166,10 +166,21 @@ class AiEngine(private val context: Context) {
         get() = settingsStore.chatThinkingLevel
         set(value) { settingsStore.chatThinkingLevel = value }
 
-    private val geminiSvc by lazy { GeminiService(context) }
+    // [PECAH, 27 Nov — langkah 2 audit penamaan] Dulu satu `geminiSvc` (GeminiService) yang di
+    // DALAMNYA memutuskan sendiri: ada key BYOK → langsung ke Gemini, tidak ada → ai-proxy.
+    // Sekarang keputusan itu ada DI SINI (defaultBackend()), dan dua jalurnya kelas terpisah:
+    //  - proxyClient  = AiProxyClient (edge function ai-proxy, jalur default tanpa key user)
+    //  - legacyGemini = GeminiDirectBackend tanpa overrideKey: hanya aktif kalau pref lama
+    //    `gemini_api_key` masih terisi (perilaku lama dipertahankan persis, lihat hasKey).
+    // Keduanya lazy & DIPERTAHANKAN (bukan dibuat ulang per panggilan) supaya state rotasi
+    // key/model Gemini tidak ke-reset tiap panggilan, sama seperti `geminiSvc` (GeminiService) dulu.
+    private val proxyClient by lazy { AiProxyClient(context) }
+    private val legacyGemini by lazy { GeminiDirectBackend(context) }
+
+    private fun defaultBackend(): AiBackend = if (legacyGemini.hasKey) legacyGemini else proxyClient
 
     private fun backendFor(cfg: AiCustomConfig): AiBackend = when (cfg.provider) {
-        AiProvider.GEMINI -> GeminiService(context, overrideKey = cfg.key)
+        AiProvider.GEMINI -> GeminiDirectBackend(context, overrideKey = cfg.key)
         AiProvider.GROQ -> OpenAiCompatibleService("https://api.groq.com/openai/v1", listOf(cfg.key), listOf(cfg.model.ifBlank { GROQ_MODELS.first() }), "Groq")
         AiProvider.CEREBRAS -> OpenAiCompatibleService("https://api.cerebras.ai/v1", listOf(cfg.key), listOf(cfg.model.ifBlank { CEREBRAS_MODELS.first() }), "Cerebras")
         AiProvider.CUSTOM -> OpenAiCompatibleService(cfg.baseUrl.trimEnd('/'), listOf(cfg.key), listOf(cfg.model.ifBlank { "gpt-4o-mini" }), "Custom")
@@ -178,13 +189,13 @@ class AiEngine(private val context: Context) {
     // [UBAH] Dulu di sini ada chain 3 provider (coba Gemini, gagal lanjut Groq, gagal lanjut
     // Cerebras — lihat riwayat file ini kalau perlu bandingin). Rantai itu SEKARANG PINDAH ke
     // DALAM edge function `ai-proxy` (server yang nyoba 3-3-nya sebelum nyerah), jadi di sini
-    // cukup 1 panggilan ke geminiSvc — dia otomatis lewat edge proxy kalau nggak ada BYOK key
-    // aktif (lihat GeminiService.callEdgeProxy/embedViaEdgeProxy). Exception dari geminiSvc
+    // cukup 1 panggilan ke defaultBackend() — ai-proxy kalau nggak ada BYOK key aktif (lihat
+    // AiProxyClient). Exception dari backend default
     // (termasuk CancellationException kalau user pindah layar di tengah request) tinggal
     // nembus ke atas apa adanya — nggak ada lagi "provider lain" buat dicoba di sini.
     private suspend fun <T> run(block: suspend (AiBackend) -> T): T {
         customConfig()?.let { return block(backendFor(it)) }
-        return block(geminiSvc)
+        return block(defaultBackend())
     }
 
     suspend fun summarize(text: String) = run { it.summarize(text) }
@@ -199,7 +210,7 @@ class AiEngine(private val context: Context) {
     // (tidak menggantikan/menghapusnya) — hanya dipakai AppViewModel.sendChat() versi streaming.
     //
     // SCOPE (dikonfirmasi William 14 Nov, lihat project doc §6.1): HANYA jalur default
-    // (shared-key/ai-proxy, lewat geminiSvc TANPA overrideKey). BYOK (Gemini/Groq/Cerebras/
+    // (shared-key/ai-proxy, lewat proxyClient). BYOK (Gemini/Groq/Cerebras/
     // Custom) TIDAK dapat streaming/checkpoint pada versi ini — cabang customConfig() di bawah
     // membungkus chat() LAMA (satu balasan utuh, TIDAK diubah sama sekali) jadi Flow berisi
     // Delta+Done satu-kali-pancar, PERSIS kelakuan sebelum fitur ini ada, cuma lewat tipe Flow
@@ -218,7 +229,9 @@ class AiEngine(private val context: Context) {
         // 1500 = PromptedAiBackend.DEFAULT_MAX_TOKENS di bawah (private di companion object-nya,
         // tidak bisa direferensi langsung dari sini) — HARUS disamakan manual kalau nilai itu
         // pernah diubah di sana.
-        return geminiSvc.chatStream(history, AiPrompts.chatSystem(ctx), 1500, chatThinkingLevel)
+        val system = AiPrompts.chatSystem(ctx)
+        return if (legacyGemini.hasKey) legacyGemini.chatStream(history, system, 1500, chatThinkingLevel)
+        else proxyClient.chatStream(history, system, 1500, chatThinkingLevel)
     }
 
     suspend fun mindMap(text: String) = run { it.mindMap(text) }
@@ -231,10 +244,11 @@ class AiEngine(private val context: Context) {
     // [BARU] Embedding buat RAG (Diskusi grounded) — SENGAJA gak lewat run{}/rantai fallback
     // provider kayak method lain di atas: cuma Gemini yang punya kemampuan embedding di app
     // ini (Groq/Cerebras/Custom BYOK gak dijamin punya endpoint embedding yang kompatibel),
-    // jadi tetep pakai geminiSvc langsung SEKALIPUN user lagi pakai provider custom buat chat.
-    // Kalau nggak ada BYOK-Gemini aktif, geminiSvc otomatis lewat edge proxy (server) buat
+    // jadi tetep pakai Gemini/proxy langsung SEKALIPUN user lagi pakai provider custom buat chat.
+    // Kalau nggak ada BYOK-Gemini aktif, embed() lewat edge proxy (server) buat
     // embedding-nya juga. Kalau itu pun gagal (server nggak ada key Gemini, atau soal jaringan
     // lain), ini gagal jelas (exception) — pemanggil (ViewModel) tangkep itu & DIAMKAN (fitur
     // RAG cuma gak aktif, fitur lain tetep jalan normal).
-    suspend fun embed(texts: List<String>, taskType: String) = geminiSvc.embed(texts, taskType)
+    suspend fun embed(texts: List<String>, taskType: String) =
+        if (legacyGemini.hasKey) legacyGemini.embed(texts, taskType) else proxyClient.embed(texts, taskType)
 }

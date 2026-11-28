@@ -121,7 +121,7 @@ Daftar ini dikumpulkan dari laporan sesi, **bukan** dari pohon direktori sebenar
 - `app/src/main/kotlin/` (akar sumber; bukan `java/`)
 - `viewmodel/AppViewModel.kt`, `MainActivity.kt`
 - `data/db/LocalStorage.kt`, `data/sync/`
-- `network/GeminiService.kt`, `JinaExtractor.kt`, `NetworkStatus.kt`
+- `network/AiProxyClient.kt` (edge function ai-proxy), `GeminiDirectBackend.kt` (Gemini langsung/BYOK), `AiHttpClient.kt`, `JinaExtractor.kt`, `NetworkStatus.kt`
 - `rag/ChunkRetrieval.kt`, `report/ReportPdfBuilder.kt`, `AiPrompts.kt`
 - `editor/core/Block.kt`; `editor/controller/` (`BlockManager`, `CommandDispatcher`, `HistoryManager`); `editor/commands/EditorCommand.kt`
 - `ui/components/` (`NotebookEditor`, `MarkdownRenderer`, `CommonComponents`, `NativeTextField` dkk.), `ui/screens/` (`WorkspaceListScreen`, `ChapterDetailScreen`, tab per fitur, `SearchScreen`, Settings)
@@ -206,7 +206,7 @@ Catatan lengkap beserta bukti ada di `docs/consolidated/decisions.md` (18 ADR).
 - Race condition penyimpanan Mind Map saat edit cepat; status sama.
 - `LocalStorage` menulis ulang seluruh file setiap mutasi (sengaja ditunda sejak sesi 2).
 - Sinkronisasi Supabase belum diuji ke backend nyata; sudah begitu sejak sebelum sesi 1.
-- Fallback `GeminiService` tidak pernah kembali ke model/kunci yang lebih baik setelah batas laju pulih.
+- Fallback `GeminiDirectBackend` tidak pernah kembali ke model/kunci yang lebih baik setelah batas laju pulih.
 - "Bar hitam" di bawah Beranda menutupi kartu terbawah; pertanyaan diagnostik (apakah ikut bergerak saat di-scroll?) belum dijawab.
 - Pola "rekonstruksi dari parameter" pada fungsi update (`updateMaterial` pernah mereset `pinned`) belum dirombak secara struktural.
 - Aturan lama era `RichTextState` yang tidak ditinjau ulang setelah ganti mesin (sudah memicu dua bug; belum ada audit sistematis).

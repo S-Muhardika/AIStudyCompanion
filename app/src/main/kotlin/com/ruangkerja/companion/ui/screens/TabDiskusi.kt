@@ -41,7 +41,7 @@ private fun thinkingLevelLabel(level: String?): String = when (level) {
 // bertahap PURE TAMPILAN — data `msg.text` di StateFlow/penyimpanan SELALU utuh & akurat
 // persis seperti sebelumnya (tidak disentuh sama sekali di sini), cuma versi yang DITAMPILKAN
 // yang "mengejar" secara animasi tiap kali teksnya tumbuh. Ini sengaja ditaruh di layer UI
-// doang (TabDiskusi.kt) — TIDAK ada perubahan apa pun ke AppViewModel/AiEngine/GeminiService/
+// doang (TabDiskusi.kt) — TIDAK ada perubahan apa pun ke AppViewModel/AiEngine/AiProxyClient/
 // ChatStreamEvent (kontrak streaming yang baru selesai TAHAP 2 kemarin tidak disentuh).
 // Kenapa perlu: provider yang BENERAN native-streaming (Gemini/Cloudflare/SiliconFlow/
 // OpenRouter) kirim delta kecil2 jadi sudah kelihatan nyicil dari sendirinya — TAPI provider
