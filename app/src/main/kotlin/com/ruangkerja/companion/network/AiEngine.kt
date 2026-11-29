@@ -166,21 +166,17 @@ class AiEngine(private val context: Context) {
         get() = settingsStore.chatThinkingLevel
         set(value) { settingsStore.chatThinkingLevel = value }
 
-    // [PECAH, 27 Nov — langkah 2 audit penamaan] Dulu satu `geminiSvc` (GeminiService) yang di
-    // DALAMNYA memutuskan sendiri: ada key BYOK → langsung ke Gemini, tidak ada → ai-proxy.
-    // Sekarang keputusan itu ada DI SINI (defaultBackend()), dan dua jalurnya kelas terpisah:
-    //  - proxyClient  = AiProxyClient (edge function ai-proxy, jalur default tanpa key user)
-    //  - legacyGemini = GeminiDirectBackend tanpa overrideKey: hanya aktif kalau pref lama
-    //    `gemini_api_key` masih terisi (perilaku lama dipertahankan persis, lihat hasKey).
-    // Keduanya lazy & DIPERTAHANKAN (bukan dibuat ulang per panggilan) supaya state rotasi
-    // key/model Gemini tidak ke-reset tiap panggilan, sama seperti `geminiSvc` (GeminiService) dulu.
+    // [PECAH, 27 Nov — langkah 2 audit penamaan; UBAH 29 Nov — v2.2.71] Jalur default SELALU
+    // ai-proxy (AiProxyClient). Dulu ada jalur kedua `legacyGemini` (langsung ke Gemini kalau pref
+    // lama `gemini_api_key` terisi) — itu yang bikin saklar Fitur Lanjutan mati tapi app tetap
+    // memakai key pribadi. Sekarang key pribadi HANYA dipakai lewat customConfig() (saklar aktif).
+    // Lazy & dipertahankan (bukan dibuat ulang per panggilan).
     private val proxyClient by lazy { AiProxyClient(context) }
-    private val legacyGemini by lazy { GeminiDirectBackend(context) }
 
-    private fun defaultBackend(): AiBackend = if (legacyGemini.hasKey) legacyGemini else proxyClient
+    private fun defaultBackend(): AiBackend = proxyClient
 
     private fun backendFor(cfg: AiCustomConfig): AiBackend = when (cfg.provider) {
-        AiProvider.GEMINI -> GeminiDirectBackend(context, overrideKey = cfg.key)
+        AiProvider.GEMINI -> GeminiDirectBackend(cfg.key)
         AiProvider.GROQ -> OpenAiCompatibleService("https://api.groq.com/openai/v1", listOf(cfg.key), listOf(cfg.model.ifBlank { GROQ_MODELS.first() }), "Groq")
         AiProvider.CEREBRAS -> OpenAiCompatibleService("https://api.cerebras.ai/v1", listOf(cfg.key), listOf(cfg.model.ifBlank { CEREBRAS_MODELS.first() }), "Cerebras")
         AiProvider.CUSTOM -> OpenAiCompatibleService(cfg.baseUrl.trimEnd('/'), listOf(cfg.key), listOf(cfg.model.ifBlank { "gpt-4o-mini" }), "Custom")
@@ -230,8 +226,7 @@ class AiEngine(private val context: Context) {
         // tidak bisa direferensi langsung dari sini) — HARUS disamakan manual kalau nilai itu
         // pernah diubah di sana.
         val system = AiPrompts.chatSystem(ctx)
-        return if (legacyGemini.hasKey) legacyGemini.chatStream(history, system, 1500, chatThinkingLevel)
-        else proxyClient.chatStream(history, system, 1500, chatThinkingLevel)
+        return proxyClient.chatStream(history, system, 1500, chatThinkingLevel)
     }
 
     suspend fun mindMap(text: String) = run { it.mindMap(text) }
@@ -243,12 +238,15 @@ class AiEngine(private val context: Context) {
 
     // [BARU] Embedding buat RAG (Diskusi grounded) — SENGAJA gak lewat run{}/rantai fallback
     // provider kayak method lain di atas: cuma Gemini yang punya kemampuan embedding di app
-    // ini (Groq/Cerebras/Custom BYOK gak dijamin punya endpoint embedding yang kompatibel),
-    // jadi tetep pakai Gemini/proxy langsung SEKALIPUN user lagi pakai provider custom buat chat.
-    // Kalau nggak ada BYOK-Gemini aktif, embed() lewat edge proxy (server) buat
-    // embedding-nya juga. Kalau itu pun gagal (server nggak ada key Gemini, atau soal jaringan
-    // lain), ini gagal jelas (exception) — pemanggil (ViewModel) tangkep itu & DIAMKAN (fitur
-    // RAG cuma gak aktif, fitur lain tetep jalan normal).
-    suspend fun embed(texts: List<String>, taskType: String) =
-        if (legacyGemini.hasKey) legacyGemini.embed(texts, taskType) else proxyClient.embed(texts, taskType)
+    // ini (Groq/Cerebras/Custom BYOK gak dijamin punya endpoint embedding yang kompatibel).
+    // [UBAH, 29 Nov — v2.2.71] Aturannya sekarang satu: Fitur Lanjutan AKTIF + provider Gemini →
+    // langsung ke Gemini pakai key user; selain itu (saklar mati, atau provider lain) → ai-proxy.
+    // Dulu penentunya pref lama `gemini_api_key`, bukan saklar. Kalau gagal, exception dilempar
+    // apa adanya — pemanggil (ViewModel) menangkap & DIAMKAN (RAG cuma tidak aktif, fitur lain
+    // tetap jalan).
+    suspend fun embed(texts: List<String>, taskType: String): List<List<Float>> {
+        val cfg = customConfig()
+        return if (cfg != null && cfg.provider == AiProvider.GEMINI) GeminiDirectBackend(cfg.key).embed(texts, taskType)
+        else proxyClient.embed(texts, taskType)
+    }
 }

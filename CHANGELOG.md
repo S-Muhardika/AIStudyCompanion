@@ -11,6 +11,66 @@ Posisi file ini: ROOT project (sejajar `build.gradle`/`settings.gradle`), bukan 
 `app/src/main/kotlin/...` — pindah ke sini 13 Okt setelah ketauan struktur root sebenarnya
 (pengiriman 11 Okt sempat naruhnya salah tempat, di dalam folder source).
 
+## 29 November 2026 — companion-v2.2.81-20261129 (PECAH: domain Diskusi keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: seluruh Diskusi (daftar percakapan bab aktif `chatThreads`, `activeThreadId`, `chat`, `chatLoading`, level thinking, `selectChatThread`/`newChatThread`/`deleteChatThread`, `sendChat` dengan streaming + checkpoint, `cancelChat`, dan retrieval RAG `buildRagContext`) pindah ke `viewmodel/DiskusiController.kt`, beserta `isSimpleChatTurn` dan `SIMPLE_CHAT_PATTERNS`. Nama publik di `AppViewModel` tetap sebagai delegasi, jadi UI tidak berubah. `AppViewModel` menyusut 778 → 536 baris.
+- `selectChapter()` dan `clearTransientState()` tetap di `AppViewModel` sebagai koordinator; penulisan `_activeThreadId` di keduanya diganti `diskusiController.openLatestThread(id)` dan `diskusiController.resetActiveThread()` (isi dan urutan sama persis). `@OptIn(ExperimentalCoroutinesApi)` dihapus dari `AppViewModel` karena `flatMapLatest` terakhirnya ikut pindah.
+- Domain keduabelas dan terakhir yang punya logic sendiri. Sisa di `AppViewModel`: Lanjutkan, Favorit, dan data draft kecil (sengaja tidak dipecah). Sumber: `claude/audit-diskusi-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.80-20261129 (PECAH: Detail Bab, Materi, dan Ringkasan AI keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: bab yang sedang dibuka (`chapter`), muat ulang, `saveNotes`/`saveSummary`, dan Ringkasan AI (`sumState`, `summarize`, `clearSumError`) pindah ke `viewmodel/ChapterDetailController.kt`. Daftar materi, aksi AI di editor, tambah/impor URL/ubah/hapus/pin materi, dan reindex embedding RAG pindah ke `viewmodel/MaterialController.kt` (konstanta `EXPECTED_EMBEDDING_DIMENSIONS` ikut). Nama publik di `AppViewModel` tetap, jadi UI tidak berubah.
+- `selectChapter()` dan `clearTransientState()` sengaja tetap di `AppViewModel` sebagai koordinator lintas domain (Mind Map, Flashcard, Diskusi, kartu "Lanjutkan", prefs, streak); urutan langkahnya sama persis dengan sebelumnya. `_chId` jadi alias read-only ke `chapterDetail.chapterId` supaya bagian Diskusi tidak disentuh.
+- Domain kesebelas. Sisa di `AppViewModel`: Diskusi (terakhir), Lanjutkan, Favorit, dan data draft kecil. Sumber: `claude/audit-detail-bab-materi-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.79-20261129 (PECAH: domain Bab (daftar) keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: logic daftar Bab (pilih Ruang Kerja, `chapters`, tambah, hapus, ubah info, pindah, duplikat, tambah massal) beserta `insertChaptersBulk` dan `copyChapterDeep` pindah dari `AppViewModel.kt` ke `viewmodel/ChapterController.kt`. `AppViewModel` menyusut 911 → 864 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- `WorkspaceController` dan `ChapterGenerationController` sekarang memakai `ChapterController` langsung; dua lambda sementara dari v2.2.78 dihapus. `@OptIn(ExperimentalCoroutinesApi)` ikut ke controller baru (`chapters` memakai flatMapLatest).
+- Sumber: `claude/audit-bab-daftar-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.78-rev2-20261129 (PECAH: empat domain kecil keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- rev2: perbaikan build — `WorkspaceController` memanggil lambda `copyChapter` dengan argumen bernama (`renameSuffix = false`), tidak boleh untuk tipe fungsi; diganti argumen posisi.
+- UBAH: empat domain dipindah dari `AppViewModel.kt` ke controller sendiri: Pencarian (`SearchController`), Ruang Kerja (`WorkspaceController`), Editor Materi (`EditorController`), Pembuatan Bab AI (`ChapterGenerationController`). `AppViewModel` menyusut 948 → 911 baris; nama publik tetap sebagai delegasi.
+- `SearchResult` dan `EditorTarget` kini top-level di paket `viewmodel` (dulu nested di `AppViewModel`); `SearchScreen.kt` disesuaikan, `TabMateri.kt` hanya komentar. Fungsi privat bagian "Chapters" yang belum dipecah (`copyChapterDeep`, `insertChaptersBulk`) diberikan ke controller lewat lambda; diganti saat domain Bab dipecah.
+- Yang sengaja tetap di `AppViewModel`: `isReady`, `drafts`, `suggestionHistory`, `deleteDraft`, `upsertDraft`, `saveNotes`, `saveSummary`. Sumber: `claude/audit-empat-domain-kecil-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.77-20261129 (PECAH: domain Akun & Sinkronisasi keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: login Google, keluar, status login, sinkron cloud (manual dan otomatis setelah login), serta deteksi/penyelesaian akun berbeda pindah dari `AppViewModel.kt` ke `viewmodel/AccountSyncController.kt`. `AppViewModel` menyusut 1020 → 948 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- Perubahan mekanis (`viewModelScope` → `scope`, `getApplication<Application>()` → `app`). `SyncManager` (hanya dipakai domain ini) sekarang dibuat saat controller dibuat. Komentar panjang soal race condition login→sync ikut pindah utuh.
+- Domain kedelapan. Lanjutkan dan Favorit sengaja TIDAK dipecah (lihat `claude/audit-akun-sinkron-appviewmodel-29nov2026.md`).
+
+## 29 November 2026 — companion-v2.2.76-20261129 (PECAH: domain Ekspor/Backup keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: kelima fungsi ekspor/restore/laporan (`buildExportFile`, `restoreFromFile`, `buildWorkspaceExportFile`, `buildWorkspaceReportPdf`, `buildChapterExportFile`) beserta tiga data class bundel-nya pindah dari `AppViewModel.kt` ke `viewmodel/ExportController.kt`. Tadinya tersebar di empat bagian file; sekarang satu tempat. `AppViewModel` menyusut 1134 → 1020 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- Perubahan mekanis (`getApplication<Application>()` → parameter `app`). Format file ekspor TIDAK berubah, jadi file hasil ekspor versi lama tetap bisa di-restore. Tiga import yang tidak lagi dipakai di `AppViewModel` dihapus.
+- Domain ketujuh. Sumber: `claude/audit-ekspor-appviewmodel-29nov2026.md` (memuat temuan cakupan data ekspor yang BELUM diubah).
+
+## 29 November 2026 — companion-v2.2.75-20261129 (PECAH: domain Preferensi keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: preferensi tampilan dan notifikasi (tema terang/gelap, aksen warna, bahasa, layout grid/daftar, saklar jam tenang, pengingat harian, notifikasi saran draft) pindah dari `AppViewModel.kt` ke `viewmodel/PreferencesController.kt`. `AppViewModel` menyusut 1180 → 1134 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- Perubahan mekanis (`getApplication<Application>()` → parameter `app`). Nama key SharedPreferences dan nilai default tidak berubah, jadi pengaturan pengguna yang sudah tersimpan tetap terbaca. Import `NotificationHelper` yang tidak lagi dipakai di `AppViewModel` dihapus.
+- `markStudiedToday()` dan `search()` sengaja tetap di `AppViewModel` (bukan preferensi). Domain keenam. Sumber: `claude/audit-preferensi-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.74-20261129 (PECAH: domain Flashcard keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: seluruh logic Flashcard (daftar kartu bab terbuka, loading/error, tambah, hapus, buat lewat AI, simpan) pindah dari `AppViewModel.kt` ke `viewmodel/FlashcardController.kt`. `AppViewModel` menyusut 1206 → 1180 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- Perubahan mekanis (`viewModelScope` → `scope`, `_chId.value` → lambda `chapterId()`). `FlashcardJson` ikut pindah; `AppJson` di `AppViewModel.kt` jadi `internal` supaya bisa dipakai controller ini. Import `AiException` yang tidak lagi dipakai di `AppViewModel` dihapus.
+- Domain kelima. File zip ini KUMULATIF dengan v2.2.73 (berisi `MindMapController.kt` juga): boleh langsung pasang v2.2.74 tanpa v2.2.73. Sumber: `claude/audit-mindmap-flashcard-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.73-20261129 (PECAH: domain Mind Map keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: seluruh logic Mind Map (peta terbuka, loading/error, buat dan lengkapi lewat AI, buat dari ringkasan/outline, peta manual, edit node dan tautan, simpan ke bab) pindah dari `AppViewModel.kt` ke `viewmodel/MindMapController.kt`. `AppViewModel` menyusut 1293 → 1206 baris; nama publik tetap sebagai delegasi, UI tidak berubah.
+- Perubahan mekanis (`viewModelScope` → `scope`, `_chId.value` → lambda `chapterId()`). Tiga titik sambung baru (`load`, `reset`, `clearState`) menggantikan akses langsung `_mindMap` dari `selectChapter()`/`clearTransientState()`. Empat import `MindMap*` yang tidak lagi dipakai di `AppViewModel` dihapus.
+- Domain keempat setelah `DraftSuggestionController`, `TaskController`, `ScheduleController`. Sumber: `claude/audit-mindmap-flashcard-appviewmodel-29nov2026.md`.
+
+## 29 November 2026 — companion-v2.2.72-20261129 (PECAH: domain Jadwal keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: logic Jadwal (`scheduleEntries`, tambah, ubah, hapus jadwal rutin) pindah dari `AppViewModel.kt` ke `viewmodel/ScheduleController.kt`; nama publik di `AppViewModel` tetap sebagai delegasi satu-baris, UI tidak berubah.
+- Perubahan mekanis saja (`viewModelScope` → parameter `scope`). Domain ketiga setelah `DraftSuggestionController` dan `TaskController`. Domain ini kecil (±14 baris), jadi `AppViewModel` praktis tidak menyusut; manfaatnya batas domain yang jelas.
+
+## 29 November 2026 — companion-v2.2.71-20261129 (FIX: saklar Fitur Lanjutan mati tetap memakai key pribadi, TIDAK DIUJI DI COMPILER ANDROID)
+- FIX: kalau saklar Fitur Lanjutan MATI, semua AI (termasuk Diskusi streaming dan embedding) kini selalu lewat ai-proxy RKR, walaupun kolom API key masih terisi. Sebelumnya pref lama `gemini_api_key` membuat app tetap langsung ke Gemini.
+- UBAH: `AiEngine` tidak lagi punya jalur `legacyGemini`; `GeminiDirectBackend(apiKey)` dan `GeminiKeyModelRotation(rawKeys)` menerima key lewat konstruktor, tidak membaca SharedPreferences, `hasKey` dihapus. Embedding langsung ke Gemini hanya kalau saklar aktif dan providernya Gemini.
+- Key lama (`gemini_api_key`) tetap dimigrasi oleh `AiSettingsStore`; beberapa key dipisah koma tetap dirotasi. Key tidak dihapus saat saklar dimatikan.
+
+## 28 November 2026 — companion-v2.2.70-20261128 (PECAH: domain Tugas keluar dari AppViewModel, TIDAK DIUJI DI COMPILER ANDROID)
+- UBAH: seluruh logic Tugas (daftar `tasks`, `taskError`, tambah, ubah status, hapus, sinkron kalender Google/on-device, pengingat notifikasi, Favorit tugas) pindah dari `AppViewModel.kt` ke `viewmodel/TaskController.kt`, dipotong-tempel apa adanya. `AppViewModel` tinggal delegasi satu-baris dengan nama publik yang sama, jadi tidak ada layar yang diubah. `AppViewModel.kt` 1411 → 1293 baris.
+- Perubahan mekanis saja: `viewModelScope` → parameter `scope`, `getApplication<Application>()` → parameter `app`. Dua import kalender yang tidak lagi dipakai di `AppViewModel` dihapus.
+- Domain kedua setelah `DraftSuggestionController` (audit SOLID Kelompok C #10). Sumber: `claude/audit-tugas-appviewmodel-28nov2026.md`.
+
 ## 28 November 2026 — companion-v2.2.69-20261128 (PECAH: langkah 2 audit penamaan, TIDAK DIUJI DI COMPILER)
 - UBAH: `network/GeminiService.kt` dipecah jadi `AiProxyClient.kt` (edge function `ai-proxy`: DTO, HTTP, SSE streaming, embed, statistik pemakaian, deviceId) dan `GeminiDirectBackend.kt` (Gemini langsung dengan key milik user: DTO Gemini, rotasi key/model, thinkingConfig, mapping error). Nama DTO/field JSON dan kunci pref `ai_device_id` tidak berubah.
 - UBAH: pilihan "pakai ai-proxy atau Gemini langsung" pindah dari dalam `GeminiService` ke `AiEngine.defaultBackend()`; aturannya sama (ada key BYOK/pref lama → langsung, kosong → ai-proxy).

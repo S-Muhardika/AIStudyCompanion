@@ -394,7 +394,7 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
 }
 
 /** Destinasi navigasi buat Editor Materi — dulu Dialog, sekarang layar biasa (lihat catatan
- *  panjang di AppViewModel.EditorTarget soal kenapa). Baca target dari state VM yang di-set
+ *  panjang di EditorController.kt (EditorTarget) soal kenapa). Baca target dari state VM yang di-set
  *  lewat vm.openEditor(...); kalau null (kebuka lewat cara lain / state ke-reset), mundur aja. */
 @Composable
 fun NotebookEditorScreen(vm: AppViewModel, onBack: () -> Unit) {

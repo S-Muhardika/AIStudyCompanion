@@ -61,17 +61,17 @@ import java.io.IOException
 
 /**
  * Backend yang memanggil API Gemini LANGSUNG dengan API key milik user (BYOK) — dipakai kalau
- * Fitur Lanjutan aktif dengan provider Gemini ([overrideKey]), atau kalau masih ada pref lama
- * `gemini_api_key` (lihat [GeminiKeyModelRotation.allKeys]).
+ * Fitur Lanjutan aktif dengan provider Gemini ([apiKey], boleh beberapa key dipisah koma).
+ * Tidak ada lagi jalur "key dari pref lama" (v2.2.71): saklar mati = app tidak pernah sampai ke sini.
  *
  * Rotasi key dan model ada di [GeminiKeyModelRotation] (dipecah 22 Nov). Kelas ini sekarang
  * hanya transport Gemini + aturan kecilnya (gating thinkingLevel, mapping error); error mapping
  * ai-proxy (`edgeFailure`) di AiProxyClient — dua mapper itu ternyata TIDAK dipakai silang
  * (dicek 27 Nov), makanya pemecahan yang ditunda 22 Nov bisa dikerjakan bersih.
  */
-class GeminiDirectBackend(context: Context, overrideKey: String? = null) : PromptedAiBackend() {
+class GeminiDirectBackend(apiKey: String) : PromptedAiBackend() {
 
-    private val rotation = GeminiKeyModelRotation(context, overrideKey)
+    private val rotation = GeminiKeyModelRotation(apiKey)
     private val allKeys: List<String> get() = rotation.allKeys
     private fun currentKey(): String = rotation.currentKey()
     private fun rotateKey() { rotation.rotateKey() }
@@ -80,9 +80,6 @@ class GeminiDirectBackend(context: Context, overrideKey: String? = null) : Promp
     private fun currentModel() = rotation.currentModel()
     private fun rotateModel() { rotation.rotateModel() }
     private fun resetModel() { rotation.resetModel() }
-
-    /** Ada key BYOK aktif? Dibaca AiEngine per panggilan (sama seperti `currentKey().isBlank()` dulu). */
-    val hasKey: Boolean get() = allKeys.isNotEmpty()
 
     private val json = Json { ignoreUnknownKeys = true }
     // Klien OkHttp dipakai bersama (AiHttpClient) — timeout sama persis seperti dulu.

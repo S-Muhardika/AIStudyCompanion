@@ -27,6 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.SearchResult
 import kotlinx.coroutines.delay
 
 /**
@@ -42,7 +43,7 @@ fun SearchOverlay(
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<AppViewModel.SearchResult>()) }
+    var results by remember { mutableStateOf(emptyList<SearchResult>()) }
     val focusRequester = remember { FocusRequester() }
 
     // Debounce kecil biar nggak nge-filter ulang di SETIAP karakter kalau user ngetik cepat
@@ -106,7 +107,7 @@ private fun SearchHint(text: String, icon: ImageVector, muted: Boolean = false) 
 }
 
 @Composable
-private fun SearchResultRow(r: AppViewModel.SearchResult, onClick: () -> Unit) {
+private fun SearchResultRow(r: SearchResult, onClick: () -> Unit) {
     val (icon, label, tint) = when (r.type) {
         "workspace" -> Triple(Icons.Outlined.FolderOpen, "Ruang Kerja", AppAccent)
         "chapter"   -> Triple(Icons.Outlined.MenuBook, "Bab", Warn)

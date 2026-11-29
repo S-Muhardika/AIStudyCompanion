@@ -1,6 +1,5 @@
 package com.ruangkerja.companion.network
 
-import android.content.Context
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -14,25 +13,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * sekarang GeminiDirectBackend (jalur langsung ke Gemini), sedangkan jalur ai-proxy pindah ke
  * AiProxyClient dan tidak memakai rotasi sama sekali. Isi kelas ini tidak berubah.
  *
- * `context` hanya dipakai membaca SharedPreferences "app_prefs" (file yang sama dengan yang
- * dipakai AiProxyClient.deviceId()). Dua pegangan Kotlin ke file yang sama itu aman: Android
- * men-cache SharedPreferences per nama-file per proses, jadi penyimpanannya tetap satu.
+ * [29 Nov — v2.2.71] Tidak lagi membaca SharedPreferences sama sekali: key diberikan lewat
+ * konstruktor ([rawKeys]).
  */
-internal class GeminiKeyModelRotation(context: Context, private val overrideKey: String?) {
+internal class GeminiKeyModelRotation(rawKeys: String) {
 
-    private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-
-    // [UBAH, migrasi ke edge function] Dulu digabung sama BuildConfig.GEMINI_API_KEY (key
-    // bawaan, dari local.properties). Key bawaan sekarang cuma ada di Supabase secrets, jadi
-    // TIDAK ADA LAGI di client — allKeys sekarang murni buat jalur BYOK doang (overrideKey dari
-    // Settings > Lanjutan, atau pref lama gemini_api_key). Kosong = nggak ada BYOK aktif =
-    // AiEngine.defaultBackend() otomatis memakai AiProxyClient (ai-proxy).
-    val allKeys: List<String>
-        get() {
-            if (!overrideKey.isNullOrBlank()) return listOf(overrideKey)
-            val fromPrefs = prefs.getString("gemini_api_key", "") ?: ""
-            return fromPrefs.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        }
+    // [UBAH, 29 Nov — v2.2.71] Key HANYA datang dari konfigurasi BYOK (Settings > Lanjutan, saklar
+    // aktif) lewat konstruktor. Dulu kelas ini juga membaca pref lama `gemini_api_key` sendiri, itu
+    // yang bikin app tetap langsung ke Gemini walau saklar mati. Pref lama kini hanya dimigrasi
+    // oleh AiSettingsStore.savedCustomConfig(). Boleh beberapa key dipisah koma (format pref lama).
+    val allKeys: List<String> = rawKeys.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
     private val keyIdx = AtomicInteger(0)
     fun currentKey(): String {
