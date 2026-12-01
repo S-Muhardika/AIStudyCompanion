@@ -41,10 +41,10 @@ import com.ruangkerja.companion.ui.components.EmptyView
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.draftDisplayTitle
-import com.ruangkerja.companion.viewmodel.AppViewModel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.StateFlow
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 // [DIBANGUN, 26 Nov — permintaan William: "Buat halaman aktivitas jadi layak gini, yang sekarang
@@ -189,16 +189,22 @@ private fun buildActivityEvents(
 }
 
 @Composable
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (6 anggota dipakai); kini lima aliran data dan aksi membuka draft.
 fun AktivitasScreen(
-    vm: AppViewModel,
+    workspacesFlow: StateFlow<List<Workspace>>,
+    chaptersFlow: StateFlow<List<Chapter>>,
+    materialsFlow: StateFlow<List<Material>>,
+    draftsFlow: StateFlow<List<Draft>>,
+    tasksFlow: StateFlow<List<Task>>,
+    onOpenDraft: (Draft) -> Unit,
     onOpenChapter: (String) -> Unit,
     onOpenTasks: () -> Unit
 ) {
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val chapters by vm.allChapters.collectAsStateWithLifecycle()
-    val materials by vm.allMaterials.collectAsStateWithLifecycle()
-    val drafts by vm.drafts.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val workspaces by workspacesFlow.collectAsStateWithLifecycle()
+    val chapters by chaptersFlow.collectAsStateWithLifecycle()
+    val materials by materialsFlow.collectAsStateWithLifecycle()
+    val drafts by draftsFlow.collectAsStateWithLifecycle()
+    val tasks by tasksFlow.collectAsStateWithLifecycle()
 
     val zone = remember { ZoneId.systemDefault() }
     val events = remember(workspaces, chapters, materials, drafts, tasks) {
@@ -293,7 +299,7 @@ fun AktivitasScreen(
                             onClick = {
                                 when (e.target) {
                                     ActTarget.CHAPTER -> e.targetId?.let { onOpenChapter(it) }
-                                    ActTarget.DRAFT -> drafts.firstOrNull { it.id == e.targetId }?.let { vm.setDraftEditTarget(it) }
+                                    ActTarget.DRAFT -> drafts.firstOrNull { it.id == e.targetId }?.let { onOpenDraft(it) }
                                     ActTarget.TASKS -> onOpenTasks()
                                     ActTarget.NONE -> {}
                                 }

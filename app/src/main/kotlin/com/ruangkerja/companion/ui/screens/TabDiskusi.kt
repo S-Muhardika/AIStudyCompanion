@@ -24,7 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import kotlinx.coroutines.flow.StateFlow
 
 // ── TAB: DISKUSI ──────────────────────────────────────────
 // [BARU, 13 Nov] Label tampilan level thinking — dipisah dari nilai yang dikirim ke server
@@ -73,14 +73,33 @@ private fun rememberRevealedText(fullText: String, isStreaming: Boolean): String
     return fullText.take(count)
 }
 
+/**
+ * [BARU, 30 Nov — audit SOLID ISP] Seluruh yang dibutuhkan tab Diskusi dari luar: lima aliran state dan enam aksi.
+ * Dibuat dari AppViewModel di ChapterDetailScreen; tab ini tidak mengenal AppViewModel.
+ */
+internal class DiskusiUi(
+    val messages: StateFlow<List<ChatMsg>>,
+    val loading: StateFlow<Boolean>,
+    val threads: StateFlow<List<ChatThread>>,
+    val activeThreadId: StateFlow<String?>,
+    val thinkingLevel: StateFlow<String?>,
+    val onNewThread: () -> Unit,
+    val onSelectThread: (String) -> Unit,
+    val onDeleteThread: (String) -> Unit,
+    val onSetThinkingLevel: (String?) -> Unit,
+    val onCancel: () -> Unit,
+    val onSend: (String, String, String?) -> Unit
+)
+
 @Composable
-internal fun TabDiskusi(ch: Chapter, vm: AppViewModel) {
-    val msgs by vm.chat.collectAsStateWithLifecycle()
-    val loading by vm.chatLoading.collectAsStateWithLifecycle()
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (11 anggota dipakai); kini [DiskusiUi].
+internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
+    val msgs by diskusi.messages.collectAsStateWithLifecycle()
+    val loading by diskusi.loading.collectAsStateWithLifecycle()
     // [BARU, 13 Nov — permintaan William: histori multi-thread + pilih level thinking]
-    val threads by vm.chatThreads.collectAsStateWithLifecycle()
-    val activeThreadId by vm.activeThreadId.collectAsStateWithLifecycle()
-    val thinkingLevel by vm.chatThinkingLevel.collectAsStateWithLifecycle()
+    val threads by diskusi.threads.collectAsStateWithLifecycle()
+    val activeThreadId by diskusi.activeThreadId.collectAsStateWithLifecycle()
+    val thinkingLevel by diskusi.thinkingLevel.collectAsStateWithLifecycle()
     var showHistory by remember { mutableStateOf(false) }
     var showThinkingMenu by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
@@ -135,7 +154,7 @@ internal fun TabDiskusi(ch: Chapter, vm: AppViewModel) {
                 DropdownMenu(expanded = showHistory, onDismissRequest = { showHistory = false }) {
                     DropdownMenuItem(
                         text = { Text("+ Percakapan baru") },
-                        onClick = { vm.newChatThread(); showHistory = false }
+                        onClick = { diskusi.onNewThread(); showHistory = false }
                     )
                     if (threads.isNotEmpty()) HorizontalDivider()
                     threads.forEach { t ->
@@ -146,9 +165,9 @@ internal fun TabDiskusi(ch: Chapter, vm: AppViewModel) {
                                     fontWeight = if (t.id == activeThreadId) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             },
-                            onClick = { vm.selectChatThread(t.id); showHistory = false },
+                            onClick = { diskusi.onSelectThread(t.id); showHistory = false },
                             trailingIcon = {
-                                IconButton(onClick = { vm.deleteChatThread(t.id) }, modifier = Modifier.size(22.dp)) {
+                                IconButton(onClick = { diskusi.onDeleteThread(t.id) }, modifier = Modifier.size(22.dp)) {
                                     Icon(Icons.Outlined.Delete, "Hapus percakapan", modifier = Modifier.size(15.dp), tint = AppTextDim)
                                 }
                             }
@@ -169,7 +188,7 @@ internal fun TabDiskusi(ch: Chapter, vm: AppViewModel) {
                     listOf(null, "low", "medium", "high").forEach { lvl ->
                         DropdownMenuItem(
                             text = { Text(thinkingLevelLabel(lvl)) },
-                            onClick = { vm.setChatThinkingLevel(lvl); showThinkingMenu = false },
+                            onClick = { diskusi.onSetThinkingLevel(lvl); showThinkingMenu = false },
                             trailingIcon = if (lvl == thinkingLevel) {
                                 { Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp), tint = AppAccent) }
                             } else null
@@ -269,14 +288,14 @@ internal fun TabDiskusi(ch: Chapter, vm: AppViewModel) {
             // sebelum ini (Job-nya dulu tidak pernah disimpan sama sekali).
             if (loading) {
                 IconButton(
-                    onClick = { vm.cancelChat() },
+                    onClick = { diskusi.onCancel() },
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(AppBgMuted)
                 ) {
                     Icon(Icons.Filled.Stop, "Hentikan", tint = MaterialTheme.colorScheme.onSurface)
                 }
             } else {
                 IconButton(
-                    onClick = { if (input.isNotBlank()) { vm.sendChat(input.trim(), ch.id, ch.summary); input = "" } },
+                    onClick = { if (input.isNotBlank()) { diskusi.onSend(input.trim(), ch.id, ch.summary); input = "" } },
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (input.isNotBlank()) AppAccent else AppBgMuted)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, "Kirim", tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else AppTextDim)

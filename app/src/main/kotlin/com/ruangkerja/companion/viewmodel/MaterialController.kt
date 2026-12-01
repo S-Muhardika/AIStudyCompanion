@@ -4,6 +4,7 @@ import com.ruangkerja.companion.data.AppRepository
 import com.ruangkerja.companion.data.db.Material
 import com.ruangkerja.companion.data.db.MaterialChunk
 import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.WebContentExtractor
 import com.ruangkerja.companion.rag.chunkText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +38,8 @@ internal class MaterialController(
     private val repo: AppRepository,
     private val scope: CoroutineScope,
     private val ai: AiEngine,
+    // [BARU, 29 Nov — audit SOLID langkah 3] Pengambil isi halaman web di balik interface (sekarang Jina Reader).
+    private val extractor: WebContentExtractor,
     chapterId: StateFlow<String?>
 ) {
     val materials = chapterId.flatMapLatest { if (it != null) repo.materials(it) else flowOf(emptyList()) }
@@ -75,9 +78,13 @@ internal class MaterialController(
      * otomatis lagi di sini.
      */
     suspend fun importFromUrl(chId: String, url: String) {
-        val raw = com.ruangkerja.companion.network.JinaExtractor.extract(url)
-        val cleaned = com.ruangkerja.companion.util.MarkdownStructureCleaner.clean(raw, sourceUrl = url)
-        addMaterial(chId, cleaned)
+        val page = extractor.extract(url)
+        val cleaned = com.ruangkerja.companion.util.MarkdownStructureCleaner.clean(page.content, sourceUrl = url)
+        // [BARU, 29 Nov] Kalau setelah dirapikan tidak ada isi tersisa (halaman cuma berisi navigasi/tautan),
+        // gagal dengan pesan jelas — dulu materi kosong tetap tersimpan diam-diam.
+        if (cleaned.isBlank()) throw Exception("Isi halaman tidak dapat diambil (hanya berisi navigasi atau tautan).")
+        // [BARU, 29 Nov] Judul halaman dari sumber ikut jadi judul materi (dulu selalu kosong).
+        addMaterial(chId, cleaned, page.title)
     }
     fun updateMaterial(id: String, chId: String, content: String, createdAt: Long, title: String = "") = scope.launch {
         val existing = repo.materialsOnce(chId).find { it.id == id }

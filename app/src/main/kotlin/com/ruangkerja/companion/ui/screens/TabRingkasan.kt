@@ -16,19 +16,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.AiState
+import kotlinx.coroutines.flow.StateFlow
 
 // ── TAB: RINGKASAN ────────────────────────────────────────
 @Composable
-internal fun TabRingkasan(ch: Chapter, mats: List<Material>, vm: AppViewModel) {
-    val state by vm.sumState.collectAsStateWithLifecycle()
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (3 anggota dipakai); kini hanya state dan dua aksinya.
+internal fun TabRingkasan(
+    ch: Chapter,
+    mats: List<Material>,
+    sumState: StateFlow<AiState>,
+    onSummarize: () -> Unit,
+    onClearError: () -> Unit
+) {
+    val state by sumState.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(Spacing.lg, Spacing.md, Spacing.lg, 32.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         if (ch.summary != null) {
             item {
                 Column(Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card)).padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         EyebrowLabel("Ringkasan")
-                        TextButton(onClick = { vm.summarize(ch) }, enabled = !state.loading && mats.isNotEmpty()) {
+                        TextButton(onClick = onSummarize, enabled = !state.loading && mats.isNotEmpty()) {
                             Text(if (state.loading) "Memperbarui…" else "Perbarui", color = AppTextDim, fontSize = 12.sp)
                         }
                     }
@@ -45,7 +53,7 @@ internal fun TabRingkasan(ch: Chapter, mats: List<Material>, vm: AppViewModel) {
                     actionLabel = if (mats.isNotEmpty()) "Buat Ringkasan dari Materi" else null,
                     actionIcon = if (mats.isNotEmpty()) Icons.Default.AutoAwesome else null,
                     actionLoading = state.loading,
-                    onAction = if (mats.isNotEmpty()) ({ vm.summarize(ch) }) else null
+                    onAction = if (mats.isNotEmpty()) onSummarize else null
                 )
             }
         }
@@ -57,7 +65,7 @@ internal fun TabRingkasan(ch: Chapter, mats: List<Material>, vm: AppViewModel) {
                         Text("Tidak bisa membuat ringkasan", color = Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(state.error!!, color = AppTextMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                    TextButton(onClick = { vm.clearSumError() }, modifier = Modifier.align(Alignment.End)) { Text("Tutup", color = AppTextDim, fontSize = 11.sp) }
+                    TextButton(onClick = onClearError, modifier = Modifier.align(Alignment.End)) { Text("Tutup", color = AppTextDim, fontSize = 11.sp) }
                 }
             }
         }

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruangkerja.companion.ui.theme.*
+import com.ruangkerja.companion.util.TABLE_SEPARATOR_CELL
 
 // ── Helper tabel markdown + grid tabel inline. Dipakai NotebookEditor DAN DraftEditor:
 // parseTableLines/buildTableMarkdown buat mecah & menyusun markdown tabel, TableGrid buat
@@ -36,7 +37,7 @@ import com.ruangkerja.companion.ui.theme.*
 
 internal fun parseTableLines(lines: List<String>): List<List<String>> {
     val cells = lines.map { r -> r.trim().trim('|').split("|").map { it.trim() } }
-    val isSeparator: (List<String>) -> Boolean = { r -> r.isNotEmpty() && r.all { it.isBlank() || it.matches(Regex("^:?-{2,}:?$")) } }
+    val isSeparator: (List<String>) -> Boolean = { r -> r.isNotEmpty() && r.all { it.isBlank() || TABLE_SEPARATOR_CELL.matches(it) } }
     return cells.filterIndexed { idx, r -> !(idx == 1 && isSeparator(r)) }
 }
 

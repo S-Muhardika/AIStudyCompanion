@@ -115,7 +115,7 @@ object MindMapParser {
 
     private fun cleanText(s: String): String {
         val collapsed = s.trim().removePrefix("**").removeSuffix("**").trim()
-            .replace(Regex("\\s+"), " ") // jaga-jaga ada \n/\r/tab nyelip di tengah teks
+            .replace(WHITESPACE_RUN, " ") // jaga-jaga ada \n/\r/tab nyelip di tengah teks
         return collapsed.take(160)
     }
 

@@ -159,6 +159,63 @@ private fun LanjutanGroup(vm: AppViewModel) {
         if (enabled) {
             SettingsDivider()
             ApiConfigSection(vm)
+            SettingsDivider()
+            JinaKeySection(vm)
+        }
+    }
+}
+
+// [BARU, 29 Nov — perbaikan Jina] API key Jina Reader (opsional) untuk "Impor dari URL". Tanpa key permintaan
+// bersifat anonim dengan batas laju paling ketat; dengan key batasnya lebih longgar dan impor lebih stabil.
+// Key hanya dipakai saat Fitur Lanjutan aktif (bagian ini hanya tampil saat saklar itu aktif).
+@Composable
+private fun JinaKeySection(vm: AppViewModel) {
+    var expanded by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf(vm.ai.jinaApiKey) }
+    var showKey by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    var hasSaved by remember { mutableStateOf(vm.ai.jinaApiKey.isNotBlank()) }
+    LaunchedEffect(saved) { if (saved) { kotlinx.coroutines.delay(2200); saved = false } }
+
+    Row(
+        Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(if (expanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Pengambilan Konten Web", color = AppText, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+            Text("API key Jina untuk impor materi dari URL (opsional)", color = AppTextDim, fontSize = 11.sp)
+        }
+    }
+
+    if (expanded) {
+        Spacer(Modifier.height(Spacing.sm))
+        Text("Jina API Key", color = AppText, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+        Text(
+            "Opsional. Dapatkan gratis di jina.ai. Dengan key, batas permintaan lebih longgar dan impor dari URL lebih stabil.",
+            color = AppTextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 1.dp, bottom = Spacing.sm)
+        )
+        OutlinedTextField(
+            value = key, onValueChange = { key = it }, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("API key...", color = AppTextDim) },
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { IconButton(onClick = { showKey = !showKey }) { Icon(if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, tint = AppTextMuted) } },
+            shape = RoundedCornerShape(10.dp), singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = AppAccent, unfocusedBorderColor = AppBorder, focusedContainerColor = AppBgMuted, unfocusedContainerColor = AppBgMuted, focusedTextColor = AppText, unfocusedTextColor = AppText, cursorColor = AppAccent)
+        )
+        Spacer(Modifier.height(Spacing.sm))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PrimaryBtn(
+                if (saved) "Tersimpan" else "Simpan",
+                { vm.ai.jinaApiKey = key.trim(); saved = true; hasSaved = true },
+                Modifier.weight(1f), enabled = key.isNotBlank(), icon = if (saved) Icons.Default.CheckCircle else Icons.Default.Save
+            )
+            if (hasSaved) {
+                TextButton(onClick = {
+                    vm.ai.jinaApiKey = ""
+                    key = ""; hasSaved = false
+                }) { Text("Hapus key", color = AppTextMuted, fontSize = 12.sp) }
+            }
         }
     }
 }

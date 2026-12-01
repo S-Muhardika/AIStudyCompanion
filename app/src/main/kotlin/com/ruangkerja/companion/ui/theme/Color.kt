@@ -28,7 +28,6 @@ enum class AccentChoice(val label: String, val dark: Color, val light: Color) {
 // background" yang ditanya, dan warnanya udah nyaris netral dari awal.
 val DarkBg        = Color(0xFF121212)  // dulu 0xFF141210 (warm) — netral, kepekatan sama persis
 val DarkBgCard    = Color(0xFF191919)  // dulu 0xFF1C1917 (warm) — netral, kepekatan sama persis
-val DarkBgMuted   = Color(0xFF191919)  // konsisten sama kartu
 val DarkBgAccent  = Color(0xFF262626)  // dulu 0xFF292524 (warm) — netral, kepekatan sama persis
 val DarkText      = Color(0xFFFAFAF9)  // stone-50 — TETAP, lihat catatan di atas
 val DarkTextMuted = Color(0xFFA8A29E)  // stone-400 — TETAP, lihat catatan di atas
@@ -38,22 +37,15 @@ val DarkBorder    = Color(0xFF404040)  // dulu 0xFF44403C (warm) — netral, tet
 val LightBg        = Color(0xFFFAFAF9)  // stone-50
 val LightBgCard    = Color(0xFFFFFFFF)  // white
 val LightBgMuted   = Color(0xFFF5F5F4)  // stone-100
-val LightBgAccent  = Color(0xFFF5F5F4)  // stone-100
 val LightText      = Color(0xFF1C1917)  // stone-900
 val LightTextMuted = Color(0xFF57534E)  // stone-600
 val LightBorder    = Color(0xFFE7E5E4)  // stone-200
 
 // ── Semantic — sama di semua tema ─────────────────────────
 val Danger       = Color(0xFFF43F5E)
-val DangerSoft   = Color(0xFFFFE4E6)
 val DangerDark   = Color(0xFFFB7185)
-val DangerSoftDk = Color(0xFF4A1D27)
 val Success      = Color(0xFF10B981)
-val SuccessSoft  = Color(0xFFD1FAE5)
-val SuccessDark  = Color(0xFF34D399)
 val Warn         = Color(0xFFF59E0B)
-val WarnSoft     = Color(0xFFFEF3C7)
-val WarnDark     = Color(0xFFFBBF24)
 
 // Identity colors untuk workspace/chapter — 6 pilihan calm
 val IdentitySpectrum = listOf(

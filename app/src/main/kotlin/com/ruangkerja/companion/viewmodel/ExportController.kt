@@ -13,6 +13,7 @@ import com.ruangkerja.companion.report.WorkspaceReportData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import com.ruangkerja.companion.util.AppJson
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
 // [BARU, 29 Nov — audit SOLID Kelompok C #10 (SRP), domain ke-7 setelah DraftSuggestionController,

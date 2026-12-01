@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
+import com.ruangkerja.companion.util.AppJson
 
 @Serializable private data class ChapterJson(val title: String, val description: String = "")
 

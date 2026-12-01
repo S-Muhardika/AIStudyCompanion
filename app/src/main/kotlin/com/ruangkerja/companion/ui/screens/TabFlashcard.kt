@@ -18,14 +18,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.AiState
+import kotlinx.coroutines.flow.StateFlow
 
 // ── TAB: FLASHCARD ────────────────────────────────────────
 @Composable
-internal fun TabFlashcard(ch: Chapter, vm: AppViewModel) {
-    val cards by vm.flashcards.collectAsStateWithLifecycle()
-    val loading by vm.flashcardsLoading.collectAsStateWithLifecycle()
-    val cardsState by vm.flashcardsState.collectAsStateWithLifecycle()
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (7 anggota dipakai); kini hanya 3 state dan 4 aksi flashcard.
+internal fun TabFlashcard(
+    ch: Chapter,
+    flashcards: StateFlow<List<Flashcard>>,
+    flashcardsLoading: StateFlow<Boolean>,
+    flashcardsState: StateFlow<AiState>,
+    onGenerate: () -> Unit,
+    onAdd: (String, String) -> Unit,
+    onClearError: () -> Unit,
+    onDelete: (String) -> Unit
+) {
+    val cards by flashcards.collectAsStateWithLifecycle()
+    val loading by flashcardsLoading.collectAsStateWithLifecycle()
+    val cardsState by flashcardsState.collectAsStateWithLifecycle()
     var front by remember { mutableStateOf("") }
     var back by remember { mutableStateOf("") }
     val flipped = remember { mutableStateMapOf<String, Boolean>() }
@@ -39,12 +50,12 @@ internal fun TabFlashcard(ch: Chapter, vm: AppViewModel) {
                 AppInput(back, { back = it }, "Belakang — jawaban atau definisi")
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     if (ch.summary != null) {
-                        OutlinedButton(onClick = { vm.generateFlashcards(ch) }, modifier = Modifier.weight(1f), enabled = !loading, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, AppBorder), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTextMuted)) {
+                        OutlinedButton(onClick = onGenerate, modifier = Modifier.weight(1f), enabled = !loading, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, AppBorder), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTextMuted)) {
                             if (loading) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = AppAccent)
                             else { Icon(Icons.Default.AutoAwesome, null, Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)); Text("Bantu", fontSize = 12.sp) }
                         }
                     }
-                    PrimaryBtn("Tambah", { if (front.isNotBlank() && back.isNotBlank()) { vm.addFlashcard(front.trim(), back.trim()); front = ""; back = "" } }, Modifier.weight(2f), enabled = front.isNotBlank() && back.isNotBlank(), icon = Icons.Default.Add)
+                    PrimaryBtn("Tambah", { if (front.isNotBlank() && back.isNotBlank()) { onAdd(front.trim(), back.trim()); front = ""; back = "" } }, Modifier.weight(2f), enabled = front.isNotBlank() && back.isNotBlank(), icon = Icons.Default.Add)
                 }
             }
         }
@@ -58,7 +69,7 @@ internal fun TabFlashcard(ch: Chapter, vm: AppViewModel) {
                         Text("Tidak bisa membuat flashcard", color = Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(err, color = AppTextMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                    TextButton(onClick = { vm.clearFlashcardsError() }, modifier = Modifier.align(Alignment.End)) { Text("Tutup", color = AppTextDim, fontSize = 11.sp) }
+                    TextButton(onClick = onClearError, modifier = Modifier.align(Alignment.End)) { Text("Tutup", color = AppTextDim, fontSize = 11.sp) }
                 }
             }
         }
@@ -72,7 +83,7 @@ internal fun TabFlashcard(ch: Chapter, vm: AppViewModel) {
                         actionLabel = if (ch.summary != null) "Buat Otomatis dari Ringkasan" else null,
                         actionIcon = if (ch.summary != null) Icons.Default.AutoAwesome else null,
                         actionLoading = loading,
-                        onAction = if (ch.summary != null) ({ vm.generateFlashcards(ch) }) else null
+                        onAction = if (ch.summary != null) onGenerate else null
                     )
                 }
             }
@@ -89,7 +100,7 @@ internal fun TabFlashcard(ch: Chapter, vm: AppViewModel) {
                     MarkdownInlineText(if (isFlipped) card.back else card.front, color = AppText, fontWeight = if (isFlipped) FontWeight.Normal else FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                     Text("Ketuk untuk ${if (isFlipped) "balik" else "lihat jawaban"}", color = AppTextDim, fontSize = 11.sp)
                 }
-                IconButton(onClick = { vm.deleteFlashcard(card.id) }, modifier = Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Default.Close, null, tint = AppTextDim, modifier = Modifier.size(14.dp)) }
+                IconButton(onClick = { onDelete(card.id) }, modifier = Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Default.Close, null, tint = AppTextDim, modifier = Modifier.size(14.dp)) }
             }
         }
     }

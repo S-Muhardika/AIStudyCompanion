@@ -7,8 +7,8 @@ import androidx.core.app.NotificationManagerCompat
 import com.ruangkerja.companion.data.db.Draft
 import com.ruangkerja.companion.data.db.DraftSuggestion
 import com.ruangkerja.companion.util.DRAFT_DORMANT_MS
-import kotlinx.serialization.json.Json
 import java.io.File
+import com.ruangkerja.companion.util.AppJson
 
 /**
  * [BARU, Fase 3 ekosistem draft] Dipanggil AlarmManager tiap ±jam 19:00 (lewat
@@ -42,14 +42,14 @@ class DraftSuggestionCheckReceiver : BroadcastReceiver() {
         val suggestionsFile = File(context.filesDir, "suggestions.json")
         if (!suggestionsFile.exists()) return
         val suggestions: List<DraftSuggestion> = try {
-            Json { ignoreUnknownKeys = true }.decodeFromString(suggestionsFile.readText())
+            AppJson.decodeFromString(suggestionsFile.readText())
         } catch (_: Exception) { return }
         val unresolved = suggestions.filter { it.status == "SEEN" || it.status == "SNOOZED" || it.status == "PENDING" }
         if (unresolved.isEmpty()) return
 
         val draftsFile = File(context.filesDir, "drafts.json")
         val drafts: List<Draft> = if (draftsFile.exists()) {
-            try { Json { ignoreUnknownKeys = true }.decodeFromString(draftsFile.readText()) } catch (_: Exception) { emptyList() }
+            try { AppJson.decodeFromString(draftsFile.readText()) } catch (_: Exception) { emptyList() }
         } else emptyList()
 
         val now = System.currentTimeMillis()

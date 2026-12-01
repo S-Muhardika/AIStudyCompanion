@@ -6,9 +6,9 @@ import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import com.ruangkerja.companion.data.db.Task
 import java.io.File
+import com.ruangkerja.companion.util.AppJson
 
 /**
  * AlarmManager di-clear tiap reboot HP — receiver ini nyalain ulang semua pengingat
@@ -26,7 +26,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val file = File(appContext.filesDir, "tasks.json")
                 if (file.exists()) {
-                    val json = Json { ignoreUnknownKeys = true }
+                    val json = AppJson
                     val tasks: List<Task> = json.decodeFromString(file.readText())
                     tasks.filter { it.reminderEnabled && it.status != 2 }
                         .forEach { NotificationHelper.scheduleReminder(appContext, it) }

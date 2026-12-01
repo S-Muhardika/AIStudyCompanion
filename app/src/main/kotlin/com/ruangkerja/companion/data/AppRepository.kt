@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
+import com.ruangkerja.companion.util.AppJsonPretty
 
 // ─────────────────────────────────────────────────────────────────────────
 // [BARU, V2.0.1] Sinkronisasi cloud nambah SATU prinsip penting di file ini:
@@ -160,7 +160,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     suspend fun chatMessagesOnce(threadId: String): List<ChatMsg> = db.chatMessagesOnce(threadId)
     suspend fun insertChatMessage(m: ChatMsg) = db.insertChatMessage(m)
     // [BARU, 14-15 Nov — streaming native Diskusi] lihat catatan lengkap di LocalStorage.updateChatMessage.
-    suspend fun updateChatMessage(m: ChatMsg) = db.updateChatMessage(m)
+    suspend fun updateChatMessage(m: ChatMsg, persist: Boolean = true) = db.updateChatMessage(m, persist)
 
     // ── ScheduleEntry — "Jadwal Hari Ini" (BARU, 16 Nov — redesain Beranda) ───────────────
     // Sama seperti ChatThread di atas: TIDAK disinkronkan (tidak ada syncMeta.recordTombstone
@@ -335,7 +335,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
         )
         val dir = File(filesDir, "account_switch_backups").apply { mkdirs() }
         val file = File(dir, "backup_sebelum_ganti_akun_${System.currentTimeMillis()}.json")
-        file.writeText(Json { prettyPrint = true }.encodeToString(bundle))
+        file.writeText(AppJsonPretty.encodeToString(bundle))
         file
     }
 

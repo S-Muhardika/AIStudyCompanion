@@ -4,14 +4,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import com.ruangkerja.companion.util.AppJson
 
 @Serializable data class OaMsg(val role: String, val content: String)
 @Serializable data class OaReq(val model: String, val messages: List<OaMsg>, val temperature: Float = 0.7f, val max_tokens: Int = 1500)
@@ -38,7 +37,9 @@ class OpenAiCompatibleService(
     private val baseUrl: String,
     private val keys: List<String>,
     private val models: List<String>,
-    private val providerLabel: String
+    private val providerLabel: String,
+    // [UBAH, 30 Nov — audit SOLID DIP] Klien HTTP disuntik lewat konstruktor (default: HttpClients.ai).
+    private val client: OkHttpClient = HttpClients.ai
 ) : PromptedAiBackend() {
 
     private val keyIdx = AtomicInteger(0)
@@ -46,15 +47,9 @@ class OpenAiCompatibleService(
     private fun currentKey() = if (keys.isEmpty()) "" else keys[keyIdx.get() % keys.size]
     private fun currentModel() = if (models.isEmpty()) "" else models[modelIdx.coerceIn(0, models.size - 1)]
 
-    private val json = Json { ignoreUnknownKeys = true }
-    // [UBAH, 9 Nov — tahap 1 reliabilitas AI] Samakan batas HTTP BYOK OpenAI-compatible
-    // dengan jalur Gemini. callTimeout menjadi hard cap keseluruhan, readTimeout memberi
-    // ruang untuk response panjang tanpa menunggu tanpa batas.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(75, TimeUnit.SECONDS)
-        .callTimeout(90, TimeUnit.SECONDS)
-        .build()
+    private val json = AppJson
+    // [UBAH, 9 Nov] Batas HTTP BYOK OpenAI-compatible disamakan dengan jalur Gemini (connect 30 s, read 75 s,
+    // seluruh panggilan 90 s); sejak 30 Nov nilainya hidup di HttpClients.ai.
 
     private suspend fun call(
         messages: List<Pair<String, String>>,

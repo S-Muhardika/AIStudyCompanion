@@ -9,11 +9,19 @@ package com.ruangkerja.companion.util
 // editor/ARSITEKTUR_EDITOR.md), makanya isDraftTableLine TIDAK ikut digabung. ──
 internal fun isTableRow(line: String): Boolean = line.trim().let { it.startsWith("|") && it.length > 1 }
 
+// [BARU, 30 Nov — audit dead code/efisiensi] SATU-SATUNYA tempat pola sel pemisah tabel ("---", ":--", "--:", ":-:");
+// dulu ditulis di tiga tempat (di sini, TableEditor, MarkdownRenderer) dan dua di antaranya dibuat ulang tiap panggilan.
+internal val TABLE_SEPARATOR_CELL = Regex("^:?-{2,}:?$")
+
+// [BARU, 30 Nov — audit efisiensi] Satu "rentetan spasi/tab/baris baru" bersama untuk util/ (MindMapCategories,
+// MindMapOps, MindMapParser); dulu `Regex("\\s+")` dibuat ulang di tiap panggilan.
+internal val WHITESPACE_RUN = Regex("\\s+")
+
 internal fun isTableSeparator(line: String): Boolean {
     val t = line.trim()
     if (!t.startsWith("|")) return false
     val cells = t.trim('|').split("|").map { it.trim() }
-    return cells.isNotEmpty() && cells.all { it.isBlank() || it.matches(Regex("^:?-{2,}:?$")) }
+    return cells.isNotEmpty() && cells.all { it.isBlank() || TABLE_SEPARATOR_CELL.matches(it) }
 }
 
 internal fun isQuoteLine(line: String): Boolean = line.trimStart().let { it == ">" || it.startsWith("> ") }

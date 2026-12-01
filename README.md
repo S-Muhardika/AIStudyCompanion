@@ -5,7 +5,7 @@
 - Package: `com.ruangkerja.companion`
 - Pengembang: Satrio Muhardika
 - Status: dalam pengembangan aktif (proyek portofolio)
-- Lisensi: belum tercatat di sumber yang tersedia
+- Lisensi: [MIT](LICENSE) — hak cipta © 2026 S-Muhardika. Library pihak ketiga tunduk pada lisensinya masing-masing (Apache-2.0, MIT, EPL-1.0; ML Kit memakai ketentuan layanan Google).
 
 > **Tentang dokumen ini.** README ini disusun pada 24 November 2026 dari dua jenis sumber: (1) tujuh sesi kerja yang dibaca langsung dari laporan sesi mentah, dan (2) catatan proyek yang dibawa antarsesi. **Tidak ada source code, `build.gradle`, atau skema database yang diperiksa langsung.** Karena itu setiap status di bawah diberi label sumber dan tingkat verifikasi (lihat legenda). Bagian yang tidak diketahui ditulis sebagai tidak diketahui, bukan ditebak.
 
@@ -170,7 +170,7 @@ Urutan di bawah memakai **tanggal kerja sebenarnya**, bukan nama berkas laporan.
 | RAG lokal-primer; pgvector Supabase opsional | Materi pribadi berskala kecil; tidak perlu vector DB |
 | OpenRouter hanya manual di sisi klien | Hindari menguras kuota berbayar diam-diam |
 
-Catatan lengkap beserta bukti ada di `docs/consolidated/decisions.md` (18 ADR).
+Catatan keputusan yang lebih lengkap ada di [`docs/KEPUTUSAN.md`](docs/KEPUTUSAN.md).
 
 ## 9. Aturan dan batasan teknis
 
@@ -225,13 +225,17 @@ impor materi dari URL (Firecrawl, Microlink, GNews/Currents, Crossref), impor OC
 
 ## 13. Dokumentasi terkait
 
-- `docs/consolidated/` — rekonstruksi riwayat rekayasa dari laporan sesi: `registry.md`, `timeline.md`, `architecture.md`, `decisions.md`, `bugs.md`, `incidents.md`, `technical-debt.md`, `conflicts.md`, `engineering-journey.md`
-- `docs/sessions/` — laporan sesi mentah (bukti, tidak diubah)
-- Menurut catatan proyek, berkas `CHANGELOG.md`, `BUGS.md`, `ARCHITECTURE.md`, dan `DOKUMENTASI_PROYEK.md` ada di akar proyek; **tidak diperiksa di sini**
+- [`CHANGELOG.md`](CHANGELOG.md): riwayat perubahan per versi (Keep a Changelog 1.1.0).
+- [`docs/ARSITEKTUR.md`](docs/ARSITEKTUR.md): keadaan arsitektur saat ini (lapisan, paket, controller, penyimpanan, sinkronisasi, jalur AI, status SOLID).
+- [`docs/KEPUTUSAN.md`](docs/KEPUTUSAN.md): catatan keputusan arsitektur beserta alasannya.
+- [`docs/PANDUAN_PASANG_DAN_TES.md`](docs/PANDUAN_PASANG_DAN_TES.md): cara memasang dan menguji tiap versi.
+- [`docs/audit/`](docs/audit/): laporan audit dan perbaikan (November 2026); lihat indeksnya di [`docs/audit/README.md`](docs/audit/README.md).
+- [`docs/riwayat/`](docs/riwayat/): arsip narasi lama changelog (versi 2.2.16 sampai 2.2.64), apa adanya.
+- [`ARSITEKTUR_EDITOR.md`](app/src/main/kotlin/com/ruangkerja/companion/editor/ARSITEKTUR_EDITOR.md) dan [`MINDMAP.md`](app/src/main/kotlin/com/ruangkerja/companion/util/MINDMAP.md): dokumen dua subsistem besar.
 
 ## 14. Keterbatasan README ini
 
-- Tanpa akses ke source code, setiap "status saat ini" hanyalah status terakhir yang tercatat, bukan hasil pengecekan ke aplikasi hari ini.
+- Bagian 13 diperbarui pada 1 Desember 2026. Bagian lain belum diperiksa ulang terhadap kode terkini; untuk keadaan arsitektur yang terkini, rujuk `docs/ARSITEKTUR.md`. Pada penyusunan awal tanpa akses ke source code, setiap "status saat ini" hanyalah status terakhir yang tercatat, bukan hasil pengecekan ke aplikasi hari ini.
 - Sebelum sesi 1, antara v19–v21, dan setelah sesi 7 tidak ada laporan mentah; bagian itu hanya bersumber dari catatan.
 - Beberapa catatan saling berbeda (posisi OpenRouter di klien vs proxy, Cerebras vs Aion Labs, status Kotak Contoh). Ketiganya kemungkinan perbedaan lapisan atau waktu, tetapi belum dikonfirmasi.
-- Koreksi atas rekonstruksi sebelumnya: dokumen `docs/consolidated/` menulis sesi 2 sebagai "belum ada penomoran versi". Yang benar, sesi 2 memakai penomoran informal v3–v12, lalu direset ke v1 di sesi 3.
+- Koreksi atas rekonstruksi sebelumnya (dokumen rekonstruksi itu tidak disertakan di repositori): sebuah dokumen menulis sesi 2 sebagai "belum ada penomoran versi". Yang benar, sesi 2 memakai penomoran informal v3–v12, lalu direset ke v1 di sesi 3.

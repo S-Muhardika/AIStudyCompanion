@@ -11,14 +11,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import com.ruangkerja.companion.util.DateUtils
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.TimeUnit
+import com.ruangkerja.companion.util.AppJson
 
 /**
  * Kalender GOOGLE user sendiri (via REST Calendar API v3) — beda dari DeviceCalendarService.kt yang
@@ -34,11 +32,9 @@ import java.util.concurrent.TimeUnit
  * pesan Exception di bawah, bukan ketelen diam-diam).
  */
 object GoogleCalendarService {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val json = AppJson
+    // [UBAH, 30 Nov — audit SOLID DIP] Klien bersama dari HttpClients (connect 30 s, read 30 s, sama seperti dulu).
+    private val client get() = HttpClients.calendar
     private const val BASE = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
     @Serializable private data class GCalDateTime(val dateTime: String, val timeZone: String)

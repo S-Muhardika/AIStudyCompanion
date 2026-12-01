@@ -1,17 +1,17 @@
 package com.ruangkerja.companion.network
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import okhttp3.OkHttpClient
+import com.ruangkerja.companion.util.AppJson
 
 // [PECAH, 27 Nov — langkah 2 audit penamaan] File ini HASIL pemecahan network/GeminiService.kt:
 // hanya jalur LANGSUNG ke API Gemini memakai key milik user (BYOK) — DTO format asli Google,
@@ -69,7 +69,11 @@ import java.io.IOException
  * ai-proxy (`edgeFailure`) di AiProxyClient — dua mapper itu ternyata TIDAK dipakai silang
  * (dicek 27 Nov), makanya pemecahan yang ditunda 22 Nov bisa dikerjakan bersih.
  */
-class GeminiDirectBackend(apiKey: String) : PromptedAiBackend() {
+class GeminiDirectBackend(
+    apiKey: String,
+    // [UBAH, 30 Nov — audit SOLID DIP] Klien HTTP disuntik lewat konstruktor (default: HttpClients.ai).
+    private val client: OkHttpClient = HttpClients.ai
+) : PromptedAiBackend() {
 
     private val rotation = GeminiKeyModelRotation(apiKey)
     private val allKeys: List<String> get() = rotation.allKeys
@@ -81,9 +85,7 @@ class GeminiDirectBackend(apiKey: String) : PromptedAiBackend() {
     private fun rotateModel() { rotation.rotateModel() }
     private fun resetModel() { rotation.resetModel() }
 
-    private val json = Json { ignoreUnknownKeys = true }
-    // Klien OkHttp dipakai bersama (AiHttpClient) — timeout sama persis seperti dulu.
-    private val client get() = AiHttpClient.shared
+    private val json = AppJson
     private val BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
     /**

@@ -21,7 +21,7 @@ import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.draftDisplayTitle
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 // [BARU, Fase 2 ekosistem draft] "RKR Notification Center" — riwayat saran draft->workspace,
@@ -44,8 +44,13 @@ private val STATUS_TABS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun NotificationCenterScreen(vm: AppViewModel, onBack: () -> Unit) {
-    val history by vm.suggestionHistory.collectAsStateWithLifecycle()
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (2 anggota dipakai); kini hanya riwayat saran dan aksi membuka ulang.
+fun NotificationCenterScreen(
+    suggestionHistory: StateFlow<List<DraftSuggestion>>,
+    onReopenSuggestion: (DraftSuggestion) -> Unit,
+    onBack: () -> Unit
+) {
+    val history by suggestionHistory.collectAsStateWithLifecycle()
     // [UBAH, 19 Okt — masukan William: "buat agak bisa pindah dari tab satu ke tab lain
     // dengan cara di slide mirip kayak di halaman bab"] selectedTab lokal diganti pagerState —
     // pola SAMA persis dengan ChapterDetailScreen.kt (tab row + HorizontalPager, indikator &
@@ -112,7 +117,7 @@ fun NotificationCenterScreen(vm: AppViewModel, onBack: () -> Unit) {
                                     // kt) — nempel DI ATAS NavHost, jadi otomatis muncul di layar MANA
                                     // PUN termasuk di sini. onBack() gak perlu lagi — malah
                                     // nutup halaman ini tiap kali, yang sekarang justru dihindari.
-                                    SuggestionRow(s, onClick = { vm.reopenSuggestion(s) })
+                                    SuggestionRow(s, onClick = { onReopenSuggestion(s) })
                                 }
                             }
                             item { Spacer(Modifier.height(Spacing.lg)) }

@@ -4,6 +4,87 @@ File ini menampung instruksi yang BUKAN riwayat perubahan: urutan pasang, langka
 dan daftar tes di perangkat. Riwayat perubahan tetap ringkas di `CHANGELOG.md` (root project).
 Versi terbaru di atas.
 
+## v2.2.89 — DIP lapis data langkah 1: satu klien HTTP dan satu Json (rev2: perbaikan galat kompilasi; belum dikonfirmasi build)
+Pasang (rev2): salin berkas dari zip ke path yang sama, timpa (yang berubah dari rilis pertama hanya `AppViewModel.kt`). Hapus manual `network/AiHttpClient.kt` (di zip isinya kosong; kalau dibiarkan tetap aman).
+Tes (perilaku harus sama):
+1. Diskusi: kirim pesan (jalur ai-proxy), lalu coba dengan API key Gemini pribadi dan Groq/Cerebras kalau ada.
+2. Materi: impor dari URL (Jina) dan tambah Tugas dengan pengingat kalender Google (jika dipakai).
+3. Ekspor/restore, ganti akun (cadangan JSON), dan boot ulang HP (pengingat Tugas tetap jadi).
+4. `./gradlew :app:testDebugUnitTest`: `HttpClientsTest` (4 tes) harus lulus.
+
+## v2.2.88 — ISP Aktivitas, Favorit, Flashcard, Diskusi (build sukses; tes perilaku belum dilaporkan)
+Pasang: salin berkas dari zip ke path yang sama, timpa, lalu build seperti biasa.
+Tes (semua harus berperilaku sama seperti sebelumnya):
+1. Tab Aktivitas: linimasa 7 hari terakhir tampil; ketuk draft membuka editor draft; ketuk bab/tugas berpindah layar.
+2. Favorit: tandai/lepas hati pada Ruang Kerja, Bab, Materi, Tugas, dan Draft; daftar ikut berubah. Ketuk draft membuka editor.
+3. Tab Flashcard: buat kartu dengan AI, tambah kartu manual, hapus kartu, pesan galat bisa ditutup.
+4. Tab Diskusi: kirim pesan, batalkan saat mengalir, buat/pilih/hapus utas, ganti tingkat berpikir.
+
+## v2.2.87 — ISP layar kecil (build sukses; tes perilaku belum dilaporkan)
+
+Pasang: timpa file dari zip, build. Tidak ada file baru atau penghapusan.
+
+Tes (semuanya harus persis seperti sebelumnya):
+1. Beranda > ikon cari: ketik kata, hasil muncul; ketuk hasil Ruang Kerja/Bab/Materi membuka tujuannya.
+2. Bab > tab Catatan: ketik lalu Simpan; tutup-buka bab, catatan tetap ada.
+3. Bab > tab Ringkasan: tombol buat ringkasan, loading, pesan error + tombol Tutup.
+4. Pusat Notifikasi: daftar saran draft tampil; ketuk satu membuka ulang saran.
+5. Draft: buat draft baru (tombol di Beranda), ketik, tunggu autosave, tutup; buka lagi dari daftar draft; kosongkan isi lalu tutup (draft terhapus); menu "Hapus"; saran pindah ke Ruang Kerja muncul seperti biasa.
+
+## v2.2.86 — Hapus layar debug "Cek Limit AI" (build sukses; tes perilaku belum dilaporkan)
+
+Pasang: timpa file dari zip, lalu hapus manual `app/src/main/kotlin/com/ruangkerja/companion/debug/AiUsageDebugActivity.kt` (sudah dikosongkan di zip) dan foldernya.
+
+Tes:
+1. Build sukses; di app drawer HP hanya ada SATU ikon (Ruang Kerja Ringkas). Kalau ikon "Cek Limit AI" masih ada, itu sisa pemasangan lama: pasang ulang/hapus app lalu pasang lagi.
+2. Chat Diskusi, Ringkasan AI, dan embedding (simpan materi) tetap jalan lewat server.
+
+## v2.2.85 — Tulis disk streaming Diskusi dibatasi (build sukses; tes perilaku belum dilaporkan)
+
+Pasang: zip ini KUMULATIF dengan v2.2.84 (cukup pasang yang ini; hapus manual tiga file resource di bagian v2.2.84).
+
+Tes:
+1. Diskusi: kirim pertanyaan yang jawabannya panjang. Teks tetap mengalir halus seperti sebelumnya.
+2. Biarkan jawaban selesai, tutup paksa app, buka lagi: jawaban lengkap dan status Selesai.
+3. Kirim pertanyaan panjang, lalu tutup paksa app SAAT jawaban masih mengalir. Saat dibuka lagi, sebagian jawaban sebelum ±1 detik terakhir masih ada.
+4. Tombol batalkan: jawaban sebagian tersimpan dengan status Dibatalkan.
+5. Matikan internet di tengah jawaban: pesan berstatus Gagal tersimpan dengan teks sebagian.
+6. `./gradlew test`: tes baru di `LocalStorageTest` lulus.
+
+## v2.2.84 — Pembersihan dead code dan Regex (build sukses; tes perilaku belum dilaporkan)
+
+Pasang: timpa file dari zip lalu HAPUS MANUAL tiga file resource sisa templat (zip tidak bisa menghapus):
+`app/src/main/res/layout/activity_main.xml`, `app/src/main/res/xml/interaction_service.xml`, `app/src/main/res/xml/recognition_service.xml`.
+Lalu Sync Gradle dan build.
+
+Tes (semuanya harus tampil dan berfungsi seperti sebelumnya):
+1. Tema terang dan gelap: warna kartu, tombol bahaya/sukses/peringatan tidak berubah.
+2. Editor materi/draft: tombol daftar bernomor dan daftar poin (nyalakan/matikan di baris yang sudah bernomor).
+3. Tabel: sisipkan tabel, edit sel, lihat di mode baca (baris pemisah `---` tidak tampil sebagai data).
+4. Ekspor PDF laporan Ruang Kerja: judul, **tebal**, *miring*, `kode` tampil benar.
+5. Mind map: impor dari teks dan tambah simpul; Impor URL tetap jalan.
+6. `./gradlew test` tetap lulus.
+
+## v2.2.83 — Kunci tulis penyimpanan lokal (build sukses; tes perilaku belum dilaporkan)
+
+Pasang: timpa file dari zip lalu build. Tidak ada file baru, migrasi, atau penghapusan.
+
+Tes:
+1. Pakai app seperti biasa: buat Ruang Kerja/Bab/Materi/Tugas, edit, hapus. Semua tetap tersimpan setelah app ditutup paksa lalu dibuka lagi.
+2. Diskusi: kirim pesan lalu, selagi jawaban mengalir, tambah Tugas atau ubah materi. Pesan Diskusi dan perubahan lain sama-sama tersimpan.
+3. Opsional, di AndroidIDE: jalankan `./gradlew test`. Tes baru `insert paralel dari banyak coroutine tidak ada yang hilang` harus lulus (60 dari 60).
+
+## v2.2.82 — Perbaikan impor URL (Jina) dan interface pengekstrak (belum dites)
+
+Pasang: timpa file dari zip lalu build (satu file baru: `network/WebContentExtractor.kt`). Tidak ada migrasi dan tidak ada file yang perlu dihapus.
+
+Tes:
+1. Impor dari URL artikel biasa (mis. Wikipedia atau blog): materi baru muncul dengan JUDUL terisi dari judul halaman, isi tanpa URL gambar dan tanpa tautan kosong `[](...)`.
+2. Impor URL yang salah ketik atau tidak ada (404), dan saat mode pesawat: muncul pesan error berbahasa Indonesia yang jelas, bukan "HTTP 404" mentah atau pesan teknis.
+3. Pengaturan > Lanjutan (aktifkan Fitur Lanjutan) > "Pengambilan Konten Web": isi Jina API key, Simpan, lalu impor URL lagi; hapus key lewat "Hapus key". Kalau punya key tidak valid, impor menampilkan "API key Jina ditolak".
+4. Impor beberapa URL berturut-turut sampai kena batas: harus muncul pesan "sedang sibuk" (bukan gagal diam-diam), dan percobaan ulang otomatis terjadi sebelumnya.
+5. Diskusi: kirim pesan lalu langsung pindah ke percakapan lain saat menunggu, dengan sengaja gagal (mode pesawat): pesan error tidak boleh muncul di percakapan yang baru dibuka.
+
 ## v2.2.81 — Pecah domain Diskusi (belum dites)
 
 Pasang: timpa file dari zip lalu build (satu file baru: `viewmodel/DiskusiController.kt`; `AppViewModel.kt` ikut berubah). Tidak ada migrasi dan tidak ada file yang perlu dihapus.

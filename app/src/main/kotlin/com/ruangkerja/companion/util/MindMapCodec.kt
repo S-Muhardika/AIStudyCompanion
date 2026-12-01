@@ -19,7 +19,7 @@ import java.util.UUID
  * dan tidak terkena jebakan encodeDefaults.
  */
 internal object MindMapCodec {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = AppJson
 
     fun encode(data: MindMapData): String {
         fun node(n: MindMapNode): JsonObject = buildJsonObject {

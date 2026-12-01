@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +18,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import okhttp3.OkHttpClient
+import com.ruangkerja.companion.util.AppJson
 
 // [PECAH, 27 Nov — langkah 2 audit penamaan] File ini HASIL pemecahan network/GeminiService.kt:
 // semua yang berhubungan dengan edge function `ai-proxy` (DTO, HTTP, SSE streaming, embed,
@@ -71,40 +72,6 @@ import java.io.IOException
 @Serializable data class EdgeEmbedReq(val action: String, val texts: List<String>, val taskType: String, val deviceId: String)
 @Serializable data class EdgeEmbedResp(val embeddings: List<List<Float>>? = null, val error: String? = null)
 
-// ── [BARU, 26 Okt] DTO buat action="stats" — debug-only, baca statistik pemakaian AI hari ini
-// dari ai-proxy. Dipakai AiUsageDebugActivity, BUKAN bagian dari alur AI utama (lihat
-// fetchUsageStats() di bawah). Semua field dikasih default biar parsing toleran kalau bentuk
-// respons meleset dikit (beda dari DTO request di atas — ini DTO respons, bukan yang dikirim).
-@Serializable data class AiUsageReq(val action: String, val deviceId: String)
-// [UBAH, 26 Okt] `budget` BARU — anggaran harian GLOBAL yang RKR tetapkan SENDIRI buat provider
-// ini (lihat PROVIDER_DAILY_BUDGET di ai-proxy/index.ts), null kalau entah kenapa provider itu
-// gak kebagian budget. BUKAN "limit asli provider" — beberapa provider gak expose angka resminya
-// sama sekali, lihat komentar panjang di index.ts.
-// [BARU, 5 Nov] `configured`/`models`/`activeInRouting` — permintaan William buat bisa debug
-// "provider mana yang key-nya udah di-set" langsung dari app (lihat PROVIDER_INFO & usageStats()
-// di ai-proxy/index.ts). `configured` TIDAK PERNAH membawa isi key-nya sendiri, cuma ada/kosong.
-@Serializable data class ProviderUsage(
-    val provider: String = "",
-    val count: Int = 0,
-    val budget: Int? = null,
-    val configured: Boolean = false,
-    val models: List<String> = emptyList(),
-    val activeInRouting: Boolean = false,
-)
-@Serializable data class DeviceUsage(val deviceId: String = "", val count: Int = 0, val cap: Int = 0)
-// [BARU, 27 Okt] Pemakaian AKUN (bukan device) hari ini — lapisan PERTAMA/utama sejak ai-proxy
-// wajib login (lihat ai_usage_account_daily di ai-proxy/index.ts). `device` di atas masih
-// dikirim & ditampilkan sebagai sinyal TAMBAHAN (bukan lagi yang utama), konsisten sama catatan
-// di planning: device_id boleh jadi lapisan tambahan, bukan identitas utama.
-@Serializable data class AccountUsage(val count: Int = 0, val cap: Int = 0)
-@Serializable data class AiUsageStatsResp(
-    val today: String? = null,
-    val providers: List<ProviderUsage>? = null,
-    val device: DeviceUsage? = null,
-    val account: AccountUsage? = null,
-    val error: String? = null
-)
-
 /**
  * Klien edge function `ai-proxy` (Supabase) — jalur DEFAULT aplikasi (tanpa API key milik user).
  * Server yang memilih provider (10 provider, urutan per fitur) dan memegang semua key; klien cuma
@@ -114,7 +81,11 @@ import java.io.IOException
  * langsung" ada di AiEngine (defaultBackend), bukan di sini (dulu tersebar di dalam GeminiService:
  * call()/embed()/chatStream() mengecek currentKey() sendiri).
  */
-class AiProxyClient(context: Context) : PromptedAiBackend() {
+class AiProxyClient(
+    context: Context,
+    // [UBAH, 30 Nov — audit SOLID DIP] Klien HTTP disuntik lewat konstruktor (default: HttpClients.ai).
+    private val client: OkHttpClient = HttpClients.ai
+) : PromptedAiBackend() {
 
     private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
 
@@ -134,10 +105,7 @@ class AiProxyClient(context: Context) : PromptedAiBackend() {
         return id
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
-    // [UBAH, 27 Nov] Klien OkHttp sekarang dipakai bersama (AiHttpClient) — timeout-nya sama persis
-    // seperti dulu (connect 30s / read 75s / call 90s, lihat catatan di AiHttpClient.kt).
-    private val client get() = AiHttpClient.shared
+    private val json = AppJson
 
     // ── Jalur default (bukan BYOK): edge function `ai-proxy` di Supabase ──────────────────────────
     // Key provider bawaan cuma ada di secrets server (nggak pernah nyampe ke APK), dan rantai
@@ -435,21 +403,5 @@ class AiProxyClient(context: Context) : PromptedAiBackend() {
             parsed?.embeddings?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         throw edgeFailure(code, body)
-    }
-
-    /**
-     * [BARU, 26 Okt] Debug-only — baca statistik pemakaian AI hari ini dari ai-proxy
-     * (action="stats"): berapa kali tiap provider berhasil dipanggil hari ini (gabungan semua
-     * device), plus pemakaian+batas device INI sendiri. BUKAN bagian dari alur AI utama — cuma
-     * dipakai AiUsageDebugActivity. Numpang edgePost()/edgeMessage() yang sama (termasuk
-     * perbaikan bug URL dobel-skema dkk yang sudah ada), bukan bikin koneksi baru dari nol.
-     */
-    suspend fun fetchUsageStats(): AiUsageStatsResp {
-        val payload = json.encodeToString(AiUsageReq(action = "stats", deviceId = deviceId()))
-        val (code, body) = edgePost(payload)
-        if (code in 200..299) {
-            try { return json.decodeFromString<AiUsageStatsResp>(body) } catch (e: IllegalArgumentException) { /* jatuh ke error di bawah */ }
-        }
-        return AiUsageStatsResp(error = edgeMessage(body) ?: "Gagal mengambil statistik (HTTP $code).")
     }
 }

@@ -364,7 +364,12 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                 // [UBAH, 26 Nov] Aktivitas bukan placeholder lagi — linimasa 7 hari terakhir (AktivitasScreen.kt).
                 // Buka bab → rute chapter/{id} yang sama dipakai Beranda/Favorit; buka tugas → tab Jadwal chip "Tugas".
                 AktivitasScreen(
-                    vm = vm,
+                    workspacesFlow = vm.workspaces,
+                    chaptersFlow = vm.allChapters,
+                    materialsFlow = vm.allMaterials,
+                    draftsFlow = vm.drafts,
+                    tasksFlow = vm.tasks,
+                    onOpenDraft = { d -> vm.setDraftEditTarget(d) },
                     onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
                     onOpenTasks = openTasksInJadwal
                 )
@@ -376,7 +381,19 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             // workspace/{id} atau chapter/{id}, makanya punya onBack, bukan masuk TABS/TAB_ROUTES.
             composable("favorit") {
                 FavoritScreen(
-                    vm = vm,
+                    workspacesFlow = vm.workspaces,
+                    chaptersFlow = vm.allChapters,
+                    materialsFlow = vm.allMaterials,
+                    tasksFlow = vm.tasks,
+                    draftsFlow = vm.drafts,
+                    actions = FavoriteActions(
+                        toggleWorkspace = { w -> vm.toggleFavoriteWorkspace(w) },
+                        toggleChapter = { c -> vm.toggleFavoriteChapter(c) },
+                        toggleMaterial = { m -> vm.toggleFavoriteMaterial(m) },
+                        toggleTask = { t -> vm.toggleFavoriteTask(t) },
+                        toggleDraft = { d -> vm.toggleFavoriteDraft(d) },
+                        openDraft = { d -> vm.setDraftEditTarget(d) }
+                    ),
                     onBack = { nav.popBackStack() },
                     onOpenWorkspace = { id -> vm.selectWorkspace(id); nav.navigate("workspace/$id") },
                     onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
@@ -384,7 +401,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                 )
             }
             composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }) }
-            composable("notifications") { NotificationCenterScreen(vm, onBack = { nav.popBackStack() }) }
+            composable("notifications") { NotificationCenterScreen(vm.suggestionHistory, { s -> vm.reopenSuggestion(s) }, onBack = { nav.popBackStack() }) }
         }
     }
     } // tutup ModalNavigationDrawer
@@ -416,7 +433,13 @@ private fun AppRootDialogs(vm: AppViewModel) {
     // William soal draft tanpa judul, util/DraftNaming.kt).
     val draftEditTarget by vm.draftEditTarget.collectAsStateWithLifecycle()
     draftEditTarget?.let { d ->
-        DraftEditorOverlay(vm = vm, initial = d, onDismiss = { vm.setDraftEditTarget(null) })
+        DraftEditorOverlay(
+            initial = d,
+            onDeleteDraft = { id -> vm.deleteDraft(id) },
+            onUpsertDraft = { draft -> vm.upsertDraft(draft) },
+            onSaveDraftAndCheckMatch = { draft, shouldSave, onDone -> vm.saveDraftAndCheckMatch(draft, shouldSave, onDone) },
+            onDismiss = { vm.setDraftEditTarget(null) }
+        )
     }
 
     // [BARU, Fase 1] Ekosistem draft — muncul abis draft ditutup, kalau kata kunci nama salah

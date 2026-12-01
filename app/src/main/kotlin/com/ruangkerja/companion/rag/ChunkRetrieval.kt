@@ -88,6 +88,9 @@ private fun splitOversizedParagraph(paragraph: String, maxSize: Int): List<Strin
     return pieces
 }
 
+// [BARU, 30 Nov — audit efisiensi] Pemisah paragraf dibuat sekali, bukan tiap chunkText() dipanggil.
+private val BLANK_PARAGRAPH_BREAK = Regex("\n\\s*\n")
+
 /** Pecah teks materi (markdown mentah) jadi beberapa chunk buat di-embed satu-satu. Dipisah
  * per PARAGRAF (baris kosong, niru pola parseBlocks() di editor) lalu digabung sampe deket
  * CHUNK_TARGET_SIZE karakter — chunk yang terlalu kecil (1 kalimat doang) kurang informatif
@@ -102,7 +105,7 @@ private fun splitOversizedParagraph(paragraph: String, maxSize: Int): List<Strin
  * (digabung kayak biasa) maupun kepanjangan (dipecah dulu, baru masing-masing potongan ikut
  * digabung/dipisah kayak paragraf biasa). */
 internal fun chunkText(text: String): List<String> {
-    val paragraphs = text.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotBlank() }
+    val paragraphs = text.split(BLANK_PARAGRAPH_BREAK).map { it.trim() }.filter { it.isNotBlank() }
     if (paragraphs.isEmpty()) return emptyList()
 
     val chunks = mutableListOf<String>()

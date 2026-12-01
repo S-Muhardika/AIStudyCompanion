@@ -8,6 +8,11 @@ import com.ruangkerja.companion.data.db.Workspace
 // fitur ini). Kata kunci diambil dari NAMA workspace doang (bukan isi chapter/materi di
 // dalamnya) — sengaja dangkal biar tetep simpel & murah dihitung tiap draft ditutup.
 
+// [BARU, 30 Nov — audit efisiensi] Regex pemisah kata dibuat sekali; regex "kata utuh" per kata kunci di-cache
+// (dulu dibuat ulang untuk tiap kata kunci x tiap Ruang Kerja x tiap draft yang dicocokkan).
+private val NON_ALNUM = Regex("[^a-z0-9]+")
+private val keywordRegexCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
 private val STOPWORDS = setOf(
     "dan", "yang", "di", "ke", "dari", "untuk", "atau", "dengan", "pada", "dalam",
     "ini", "itu", "juga", "saja", "adalah", "akan", "oleh", "para", "sang", "si", "ada"
@@ -21,7 +26,7 @@ private val STOPWORDS = setOf(
  *  pendek justru penanda paling spesifik, bukan kata umum yang perlu disaring. Whole-word
  *  boundary match di findMatchingWorkspace() tetap jaga dari false-positive substring. */
 private fun keywordsOf(name: String): List<String> {
-    val words = name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+    val words = name.lowercase().split(NON_ALNUM).filter { it.isNotBlank() }
     val significant = words.filter { it.length >= 4 && it !in STOPWORDS }
     return significant.ifEmpty { words.filter { it.length >= 2 && it !in STOPWORDS } }.distinct()
 }
@@ -60,7 +65,7 @@ fun findMatchingWorkspace(draft: Draft, workspaces: List<Workspace>): DraftMatch
     return workspaces
         .asSequence()
         .filter { it.id !in draft.dismissedMatchWorkspaceIds }
-        .map { ws -> ws to keywordsOf(ws.name).count { kw -> Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(haystack) } }
+        .map { ws -> ws to keywordsOf(ws.name).count { kw -> keywordRegexCache.getOrPut(kw) { Regex("\\b${Regex.escape(kw)}\\b") }.containsMatchIn(haystack) } }
         .filter { (_, hits) -> hits > 0 }
         .maxByOrNull { (_, hits) -> hits }
         ?.let { (ws, hits) -> DraftMatch(ws, if (hits >= 2) MatchConfidence.HIGH else MatchConfidence.MEDIUM) }

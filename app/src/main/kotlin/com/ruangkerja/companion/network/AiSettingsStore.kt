@@ -82,4 +82,10 @@ class AiSettingsStore(context: Context) {
     var chatThinkingLevel: String?
         get() = prefs.getString("chat_thinking_level", null)
         set(value) { prefs.edit().putString("chat_thinking_level", value).apply() }
+
+    // [BARU, 29 Nov — perbaikan Jina] API key Jina Reader (opsional) buat Impor dari URL. Terpisah dari
+    // konfigurasi AI di atas: tidak ikut terhapus oleh clearCustomConfig(). Kosong = permintaan anonim.
+    var jinaApiKey: String
+        get() = prefs.getString("jina_api_key", "") ?: ""
+        set(value) { prefs.edit().putString("jina_api_key", value.trim()).apply() }
 }

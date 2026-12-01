@@ -37,7 +37,7 @@ internal object MindMapCategories {
      * yang tidak menjelaskan apa-apa). Label ketikan pengguna sendiri TIDAK disaring.
      */
     fun cleanRelation(raw: String?): String {
-        val t = raw.orEmpty().replace(Regex("\\s+"), " ").trim().trim('"', '\'', '.', ':', '-', '>').trim()
+        val t = raw.orEmpty().replace(WHITESPACE_RUN, " ").trim().trim('"', '\'', '.', ':', '-', '>').trim()
         if (t.isEmpty() || t.lowercase() in GENERIC_RELATIONS) return ""
         return t.take(40)
     }
@@ -69,7 +69,7 @@ internal object MindMapCategories {
 
     /** Rapikan kategori mentah: cocokkan ke kosakata (tak peka huruf besar/kecil), selain itu teks bebas ≤ 24 huruf. */
     fun normalize(raw: String?): String {
-        val cleaned = raw.orEmpty().replace(Regex("\\s+"), " ").trim().trim('"', '\'', '.', ':').trim()
+        val cleaned = raw.orEmpty().replace(WHITESPACE_RUN, " ").trim().trim('"', '\'', '.', ':').trim()
         if (cleaned.isEmpty()) return ""
         val key = cleaned.lowercase().replace('_', ' ')
         synonyms[key]?.let { return it }

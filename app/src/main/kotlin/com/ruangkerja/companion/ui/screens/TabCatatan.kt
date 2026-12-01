@@ -14,11 +14,11 @@ import androidx.compose.ui.unit.*
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
 
 // ── TAB: CATATAN ──────────────────────────────────────────
 @Composable
-internal fun TabCatatan(ch: Chapter, vm: AppViewModel) {
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh padahal cuma memanggil saveNotes(); kini hanya aksi simpannya.
+internal fun TabCatatan(ch: Chapter, onSaveNotes: (String) -> Unit) {
     var notes by remember(ch.id) { mutableStateOf(ch.notes) }
     var saved by remember { mutableStateOf(false) }
     LaunchedEffect(saved) { if (saved) { kotlinx.coroutines.delay(2200); saved = false } }
@@ -32,7 +32,7 @@ internal fun TabCatatan(ch: Chapter, vm: AppViewModel) {
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = AppBorder, unfocusedBorderColor = AppBorder, focusedContainerColor = AppBgCard, unfocusedContainerColor = AppBgCard, focusedTextColor = AppText, unfocusedTextColor = AppText, cursorColor = AppAccent)
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            PrimaryBtn(if (saved) "Tersimpan" else "Simpan", { vm.saveNotes(ch, notes); saved = true }, icon = if (saved) Icons.Default.Check else Icons.Default.Save)
+            PrimaryBtn(if (saved) "Tersimpan" else "Simpan", { onSaveNotes(notes); saved = true }, icon = if (saved) Icons.Default.Check else Icons.Default.Save)
         }
     }
 }

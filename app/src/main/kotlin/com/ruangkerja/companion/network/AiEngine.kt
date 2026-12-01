@@ -166,6 +166,11 @@ class AiEngine(private val context: Context) {
         get() = settingsStore.chatThinkingLevel
         set(value) { settingsStore.chatThinkingLevel = value }
 
+    // --- API key Jina Reader (Impor dari URL) — delegasi ke AiSettingsStore. ---
+    var jinaApiKey: String
+        get() = settingsStore.jinaApiKey
+        set(value) { settingsStore.jinaApiKey = value }
+
     // [PECAH, 27 Nov — langkah 2 audit penamaan; UBAH 29 Nov — v2.2.71] Jalur default SELALU
     // ai-proxy (AiProxyClient). Dulu ada jalur kedua `legacyGemini` (langsung ke Gemini kalau pref
     // lama `gemini_api_key` terisi) — itu yang bikin saklar Fitur Lanjutan mati tapi app tetap

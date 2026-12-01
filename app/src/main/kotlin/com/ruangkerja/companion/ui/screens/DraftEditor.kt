@@ -44,7 +44,6 @@ import com.ruangkerja.companion.editor.core.lineBoundsAt
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
 import java.util.*
 import kotlinx.coroutines.delay
 
@@ -303,7 +302,14 @@ private fun DraftToolbarBtn(icon: ImageVector, contentDescription: String, onCli
 }
 
 @Composable
-fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit) {
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh padahal hanya memakai 3 aksi draft; kini ketiganya dioper sebagai fungsi.
+fun DraftEditorOverlay(
+    initial: Draft?,
+    onDeleteDraft: (String) -> Unit,
+    onUpsertDraft: (Draft) -> Unit,
+    onSaveDraftAndCheckMatch: (Draft, Boolean, () -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
     val draftId = remember(initial?.id) { initial?.id ?: UUID.randomUUID().toString() }
     val createdAt = remember(initial?.id) { initial?.createdAt ?: System.currentTimeMillis() }
     val originalTitle = remember(initial?.id) { initial?.title ?: "" }
@@ -407,7 +413,7 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
         val trimmedTitle = title.trim()
         val trimmedContent = flatContent.trim()
         if (trimmedTitle.isBlank() && trimmedContent.isBlank()) {
-            if (exists) vm.deleteDraft(draftId) // dikosongin total -> hapus, jangan nyisain draft kosong
+            if (exists) onDeleteDraft(draftId) // dikosongin total -> hapus, jangan nyisain draft kosong
             onDismiss()
         } else {
             // [BARU] dismissedMatchWorkspaceId(s) & snoozedMatchUntil dibawa dari `initial` (draft
@@ -436,7 +442,7 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
             // AppViewModel.kt) — onDismiss() (lewat callback onDone) baru dipanggil SETELAH
             // keduanya bener-bener kelar, dan coroutine-nya nggak keputus walau Dialog Compose
             // di sini keburu hilang dari layar duluan.
-            vm.saveDraftAndCheckMatch(current, shouldSave) { onDismiss() }
+            onSaveDraftAndCheckMatch(current, shouldSave) { onDismiss() }
         }
     }
 
@@ -452,7 +458,7 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
         if ((trimmedTitle.isBlank() && trimmedContent.isBlank()) ||
             (trimmedTitle == lastSavedTitle && trimmedContent == lastSavedContent)) return@LaunchedEffect
         delay(700)
-        vm.upsertDraft(Draft(
+        onUpsertDraft(Draft(
             id = draftId, title = trimmedTitle, content = trimmedContent, createdAt = createdAt,
             dismissedMatchWorkspaceId = initial?.dismissedMatchWorkspaceId,
             dismissedMatchWorkspaceIds = initial?.dismissedMatchWorkspaceIds ?: emptySet(),
@@ -521,7 +527,7 @@ fun DraftEditorOverlay(vm: AppViewModel, initial: Draft?, onDismiss: () -> Unit)
                             expanded = menuExpanded,
                             onExpandedChange = { menuExpanded = it },
                             actions = listOf(
-                                CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = { vm.deleteDraft(draftId); onDismiss() })
+                                CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = { onDeleteDraft(draftId); onDismiss() })
                             )
                         )
                     }

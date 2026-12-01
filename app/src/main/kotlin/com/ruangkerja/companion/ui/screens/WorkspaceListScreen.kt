@@ -423,7 +423,13 @@ fun WorkspaceListScreen(
     // showCreateDraft sebagai TRIGGER tetap sama persis kayak sebelumnya, cuma yang
     // di-render pas aktif yang berubah.
     if (showCreateDraft) {
-        DraftEditorOverlay(vm = vm, initial = null, onDismiss = { vm.setShowCreateDraft(false) })
+        DraftEditorOverlay(
+            initial = null,
+            onDeleteDraft = { id -> vm.deleteDraft(id) },
+            onUpsertDraft = { draft -> vm.upsertDraft(draft) },
+            onSaveDraftAndCheckMatch = { draft, shouldSave, onDone -> vm.saveDraftAndCheckMatch(draft, shouldSave, onDone) },
+            onDismiss = { vm.setShowCreateDraft(false) }
+        )
     }
 
     // [DIPINDAH, 19 Okt — masukan William: "untuk munculin pop up nya nggak usah di tutup
@@ -497,7 +503,7 @@ fun WorkspaceListScreen(
     }
 
     if (showSearch) {
-        SearchOverlay(vm, onOpenWorkspace = onOpen, onOpenChapter = onOpenChapter, onDismiss = { showSearch = false })
+        SearchOverlay({ q -> vm.search(q) }, onOpenWorkspace = onOpen, onOpenChapter = onOpenChapter, onDismiss = { showSearch = false })
     }
 }
 

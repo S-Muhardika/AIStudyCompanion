@@ -1,6 +1,7 @@
 package com.ruangkerja.companion.ui.components
 
 import androidx.compose.animation.*
+import com.ruangkerja.companion.util.TABLE_SEPARATOR_CELL
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -32,7 +33,6 @@ private val ALIGN_TAG = Regex("^<(center|right)>(.*)</\\1>$")
 private val CHECKLIST_MARKER = Regex("^-\\s\\[[ xX]]\\s")
 private val NUMBERED_MARKER = Regex("^(\\d+)\\.\\s")
 private val IMAGE_TAG = Regex("!\\[[^\\]]*]\\(([^)]+)\\)")
-private val TABLE_SEPARATOR_CELL = Regex("^:?-{2,}:?$")
 // [BARU, 12 Nov — Tahap 1 arsitektur, 2 gap yang ketemu pas audit] HR_LINE: baris isinya CUMA
 // ---/***/___ (≥3 karakter sama) dirender sbg horizontal divider — SEBELUMNYA jatuh ke paragraf
 // biasa & tampil mentah apa adanya. LINK_TAG: dipakai di dalam mdInline() (beda dari IMAGE_TAG

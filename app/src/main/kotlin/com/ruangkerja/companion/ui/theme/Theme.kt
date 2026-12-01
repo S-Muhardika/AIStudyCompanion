@@ -97,4 +97,3 @@ val AppTextDim     @Composable get() = MaterialTheme.colorScheme.onSurface.copy(
 val AppBorder      @Composable get() = MaterialTheme.colorScheme.outline
 val AppAccent      @Composable get() = MaterialTheme.colorScheme.primary
 val AppAccentSoft  @Composable get() = MaterialTheme.colorScheme.primaryContainer
-val AppIsDark      @Composable get() = LocalIsDark.current

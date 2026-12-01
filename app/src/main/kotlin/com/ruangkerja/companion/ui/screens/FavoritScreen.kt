@@ -20,15 +20,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ruangkerja.companion.data.db.Chapter
 import com.ruangkerja.companion.data.db.Draft
-import com.ruangkerja.companion.data.db.Material
-import com.ruangkerja.companion.data.db.Task
-import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.draftDisplayTitle
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.data.db.Workspace
+import com.ruangkerja.companion.data.db.Chapter
+import com.ruangkerja.companion.data.db.Material
+import com.ruangkerja.companion.data.db.Task
+import kotlinx.coroutines.flow.StateFlow
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 // [BARU, 18-19 Nov — Task #49 "Bangun sistem Favorit"] Layar Favorit — bagian KEDUA dari fitur
@@ -58,20 +58,39 @@ import com.ruangkerja.companion.viewmodel.AppViewModel
 //     MainActivity.kt, bereaksi ke state vm ini ada di layar mana pun).
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+/**
+ * [BARU, 30 Nov — audit SOLID ISP] Aksi yang dipakai layar Favorit (tandai/lepas favorit per jenis + buka draft),
+ * dikelompokkan supaya layar tidak perlu mengenal AppViewModel.
+ */
+class FavoriteActions(
+    val toggleWorkspace: (Workspace) -> Unit,
+    val toggleChapter: (Chapter) -> Unit,
+    val toggleMaterial: (Material) -> Unit,
+    val toggleTask: (Task) -> Unit,
+    val toggleDraft: (Draft) -> Unit,
+    val openDraft: (Draft) -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+// [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh (11 anggota dipakai); kini lima aliran data dan [actions].
 fun FavoritScreen(
-    vm: AppViewModel,
+    workspacesFlow: StateFlow<List<Workspace>>,
+    chaptersFlow: StateFlow<List<Chapter>>,
+    materialsFlow: StateFlow<List<Material>>,
+    tasksFlow: StateFlow<List<Task>>,
+    draftsFlow: StateFlow<List<Draft>>,
+    actions: FavoriteActions,
     onBack: () -> Unit,
     onOpenWorkspace: (String) -> Unit,
     onOpenChapter: (String) -> Unit,
     onOpenTasks: () -> Unit
 ) {
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val allChapters by vm.allChapters.collectAsStateWithLifecycle()
-    val allMaterials by vm.allMaterials.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
-    val drafts by vm.drafts.collectAsStateWithLifecycle()
+    val workspaces by workspacesFlow.collectAsStateWithLifecycle()
+    val allChapters by chaptersFlow.collectAsStateWithLifecycle()
+    val allMaterials by materialsFlow.collectAsStateWithLifecycle()
+    val tasks by tasksFlow.collectAsStateWithLifecycle()
+    val drafts by draftsFlow.collectAsStateWithLifecycle()
 
     val wsById = remember(workspaces) { workspaces.associateBy { it.id } }
     val chById = remember(allChapters) { allChapters.associateBy { it.id } }
@@ -120,7 +139,7 @@ fun FavoritScreen(
                                 title = ws.name,
                                 subtitle = ws.description.ifBlank { null },
                                 favorited = true,
-                                onToggleFavorite = { vm.toggleFavoriteWorkspace(ws) },
+                                onToggleFavorite = { actions.toggleWorkspace(ws) },
                                 onClick = { onOpenWorkspace(ws.id) }
                             )
                         }
@@ -135,7 +154,7 @@ fun FavoritScreen(
                                 title = ch.name.ifBlank { "(Tanpa Judul Bab)" },
                                 subtitle = wsById[ch.workspaceId]?.name,
                                 favorited = true,
-                                onToggleFavorite = { vm.toggleFavoriteChapter(ch) },
+                                onToggleFavorite = { actions.toggleChapter(ch) },
                                 onClick = { onOpenChapter(ch.id) }
                             )
                         }
@@ -152,7 +171,7 @@ fun FavoritScreen(
                                 title = m.title.ifBlank { "(Tanpa Judul Materi)" },
                                 subtitle = listOfNotNull(chapter?.name, wsName).joinToString(" · ").ifBlank { null },
                                 favorited = true,
-                                onToggleFavorite = { vm.toggleFavoriteMaterial(m) },
+                                onToggleFavorite = { actions.toggleMaterial(m) },
                                 // Belum ada layar detail Materi tersendiri — arahkan ke Bab induknya.
                                 onClick = { onOpenChapter(m.chapterId) }
                             )
@@ -168,7 +187,7 @@ fun FavoritScreen(
                                 title = t.title,
                                 subtitle = if (t.deadline.isNotBlank()) "Tenggat: ${t.deadline}" else null,
                                 favorited = true,
-                                onToggleFavorite = { vm.toggleFavoriteTask(t) },
+                                onToggleFavorite = { actions.toggleTask(t) },
                                 // Belum ada rute per-tugas — arahkan ke layar Tugas (daftar datar).
                                 onClick = onOpenTasks
                             )
@@ -184,8 +203,8 @@ fun FavoritScreen(
                                 title = draftDisplayTitle(d),
                                 subtitle = null,
                                 favorited = true,
-                                onToggleFavorite = { vm.toggleFavoriteDraft(d) },
-                                onClick = { vm.setDraftEditTarget(d) }
+                                onToggleFavorite = { actions.toggleDraft(d) },
+                                onClick = { actions.openDraft(d) }
                             )
                         }
                     }

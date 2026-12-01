@@ -26,7 +26,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
 import com.ruangkerja.companion.viewmodel.SearchResult
 import kotlinx.coroutines.delay
 
@@ -37,7 +36,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun SearchOverlay(
-    vm: AppViewModel,
+    // [UBAH, 30 Nov — audit SOLID ISP] Dulu menerima AppViewModel utuh padahal cuma memanggil search(); kini hanya fungsi pencariannya.
+    search: (String) -> List<SearchResult>,
     onOpenWorkspace: (String) -> Unit,
     onOpenChapter: (String) -> Unit,
     onDismiss: () -> Unit
@@ -49,7 +49,7 @@ fun SearchOverlay(
     // Debounce kecil biar nggak nge-filter ulang di SETIAP karakter kalau user ngetik cepat
     LaunchedEffect(query) {
         delay(150)
-        results = vm.search(query)
+        results = search(query)
     }
     LaunchedEffect(Unit) {
         delay(120) // kasih waktu Dialog selesai animasi muncul dulu sebelum minta fokus

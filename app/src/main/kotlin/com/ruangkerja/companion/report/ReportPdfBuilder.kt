@@ -342,6 +342,13 @@ object ReportPdfBuilder {
     // Regex bullet — SAMA pola-nya kayak bulletRegex di util/MindMapParser.kt (dash, asterisk,
     // bullet char, atau list bernomor), biar konsisten ngenalin format list di seluruh app.
     private val bulletRegexMd = Regex("^\\s*(?:[-*•▪◦]|\\d+[.)])\\s+")
+    // [BARU, 30 Nov — audit efisiensi] Regex dibuat sekali; dulu dibuat ulang tiap baris/teks saat membuat PDF.
+    private val MD_HEADING_LINE = Regex("^(#{1,6})\\s+(.*)")
+    private val MD_BOLD = Regex("\\*\\*(.+?)\\*\\*")
+    private val MD_ITALIC_STAR = Regex("(?<!\\w)\\*(.+?)\\*(?!\\w)")
+    private val MD_ITALIC_UNDERSCORE = Regex("(?<!\\w)_(.+?)_(?!\\w)")
+    private val MD_CODE = Regex("`(.+?)`")
+    private val SPACE_RUN = Regex("\\s{2,}")
     // Sub-pola KHUSUS buat bedain "1. item" (bernomor) dari "- item"/"• item" (bullet biasa) —
     // dua-duanya kena bulletRegexMd, tapi cuma yang ini yang harus dirender sebagai daftar
     // bernomor (bukan diratain jadi titik semua kayak sebelumnya).
@@ -384,7 +391,7 @@ object ReportPdfBuilder {
         var i = 0
         while (i < lines.size) {
             val line = lines[i].trim()
-            val headingMatch = Regex("^(#{1,6})\\s+(.*)").find(line)
+            val headingMatch = MD_HEADING_LINE.find(line)
             val isBulletLine = bulletRegexMd.containsMatchIn(line)
             when {
                 isTableRow(line) && i + 1 < lines.size && isTableSeparator(lines[i + 1]) -> {
@@ -443,10 +450,10 @@ object ReportPdfBuilder {
     }
 
     private fun cleanInline(text: String): String = text
-        .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
-        .replace(Regex("(?<!\\w)\\*(.+?)\\*(?!\\w)"), "$1")
-        .replace(Regex("(?<!\\w)_(.+?)_(?!\\w)"), "$1")
-        .replace(Regex("`(.+?)`"), "$1")
-        .replace(Regex("\\s{2,}"), " ")
+        .replace(MD_BOLD, "$1")
+        .replace(MD_ITALIC_STAR, "$1")
+        .replace(MD_ITALIC_UNDERSCORE, "$1")
+        .replace(MD_CODE, "$1")
+        .replace(SPACE_RUN, " ")
         .trim()
 }

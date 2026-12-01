@@ -141,7 +141,7 @@ internal object MindMapOps {
         data.copy(links = data.links.filterNot { it.from == from && it.to == to })
 
     // ── Validasi ──────────────────────────────────────────
-    fun cleanLabel(s: String): String = s.replace("**", "").replace(Regex("\\s+"), " ").trim().take(MAX_LABEL)
+    fun cleanLabel(s: String): String = s.replace("**", "").replace(WHITESPACE_RUN, " ").trim().take(MAX_LABEL)
 
     private fun flatten(list: List<MindMapNode>): List<MindMapNode> {
         val out = ArrayList<MindMapNode>()

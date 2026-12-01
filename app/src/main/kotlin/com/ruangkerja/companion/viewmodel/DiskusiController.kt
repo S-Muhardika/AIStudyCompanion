@@ -22,6 +22,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// [BARU, 30 Nov — audit efisiensi] Jeda minimum antar-penulisan chat_messages.json selama jawaban Diskusi mengalir.
+// Lihat catatan di sendChat() dan LocalStorage.updateChatMessage(persist).
+private const val STREAM_PERSIST_INTERVAL_MS = 700L
+
 // [BARU, 11 Nov — dokumen sama §4] Pola percakapan sederhana yang TIDAK butuh pencarian materi
 // (salam/terima kasih/konfirmasi/perpisahan/tanya identitas asisten) — dicocokkan PERSIS (bukan
 // "contains"/substring) sesudah dinormalisasi lewat isSimpleChatTurn() di bawah, SENGAJA supaya
@@ -136,6 +140,10 @@ internal class DiskusiController(
             // utk tahu APAKAH pesan asisten sempat dibuat sebelum kegagalan terjadi (lihat
             // catatan di catch(Exception) soal kenapa ini penting).
             var assistantMsg: ChatMsg? = null
+            // [FIX, 29 Nov] Thread yang DIPAKAI giliran ini; dicatat begitu sudah pasti, dipakai catch(Exception) di
+            // bawah. Dulu cabang itu membaca _activeThreadId.value, yang bisa sudah pindah thread (user buka thread
+            // lain selagi menunggu) sehingga pesan error masuk ke percakapan yang salah.
+            var turnThreadId: String? = null
             val acc = StringBuilder()
             try {
                 // Lazy-create thread: belum ada thread aktif (baru tap "Percakapan baru" ATAU
@@ -156,6 +164,7 @@ internal class DiskusiController(
                     threadId = existingId
                     priorMsgs = repo.chatMessagesOnce(threadId)
                 }
+                turnThreadId = threadId
                 val userMsg = ChatMsg(threadId = threadId, role = "user", text = text)
                 repo.insertChatMessage(userMsg)
                 // [UBAH, 14-15 Nov — streaming native Diskusi] priorMsgs DIFILTER ke
@@ -192,6 +201,12 @@ internal class DiskusiController(
                 assistantMsg = current
                 repo.insertChatMessage(current)
 
+                // [BARU, 30 Nov — audit efisiensi] Tulis ke disk dibatasi: tiap potongan token cukup memperbarui state di
+                // memori (layar tetap mengalir), sedangkan chat_messages.json (seluruh thread) hanya ditulis ulang
+                // paling cepat tiap STREAM_PERSIST_INTERVAL_MS dan PASTI di status akhir. Checkpoint tetap melindungi
+                // jawaban kalau proses mati (paling banyak ±0,7 detik teks yang belum tertulis).
+                var lastPersistMs = 0L
+                var unpersisted = false
                 ai.chatStream(history, ctx).collect { event ->
                     when (event) {
                         is ChatStreamEvent.Delta -> {
@@ -223,9 +238,16 @@ internal class DiskusiController(
                         is ChatStreamEvent.Status, is ChatStreamEvent.Heartbeat -> return@collect
                     }
                     assistantMsg = current
-                    repo.updateChatMessage(current)
+                    val nowMs = System.nanoTime() / 1_000_000L
+                    val persist = event is ChatStreamEvent.Done || event is ChatStreamEvent.ServerError ||
+                        nowMs - lastPersistMs >= STREAM_PERSIST_INTERVAL_MS
+                    repo.updateChatMessage(current, persist)
+                    if (persist) lastPersistMs = nowMs
+                    unpersisted = !persist
                     if (event is ChatStreamEvent.Done) repo.touchChatThread(threadId, System.currentTimeMillis())
                 }
+                // Aliran berakhir tanpa event Done/ServerError: pastikan potongan terakhir yang masih di memori tertulis.
+                if (unpersisted) repo.updateChatMessage(current)
             } catch (e: CancellationException) {
                 // [BARU, 14-15 Nov] WAJIB ditangani TERPISAH dari catch(Exception) generik di
                 // bawah — kalau tidak, pembatalan user lewat cancelChat() bakal kesimpen sbg
@@ -261,7 +283,7 @@ internal class DiskusiController(
                     // pesan error ini bakal ikut lolos filter role=="user"||status=="COMPLETED"
                     // di giliran chat berikutnya dan kebaca AI sbg jawabannya sendiri, PERSIS bug
                     // lama yang coba diperbaiki field status ini (lihat project doc §5.4).
-                    _activeThreadId.value?.let { tid ->
+                    turnThreadId?.let { tid ->
                         repo.insertChatMessage(ChatMsg(threadId = tid, role = "assistant", text = errText, status = "FAILED"))
                     }
                 }

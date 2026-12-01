@@ -6,8 +6,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
+import com.ruangkerja.companion.util.AppJson
 
 /**
  * Penyimpanan kecil khusus bookkeeping sinkronisasi (watermark terakhir sync, daftar
@@ -20,7 +20,7 @@ import java.io.File
  */
 class SyncMetaStore(context: Context) {
     private val file = File(context.filesDir, "sync_meta.json")
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    private val json = AppJson
 
     // Lock biar dua pemanggil beruntun cepat (mis. saveFlashcards dipanggil berkali-kali saat
     // regenerate banyak chapter) nggak baca-ubah-tulis bersamaan dan saling nimpa — pelajaran

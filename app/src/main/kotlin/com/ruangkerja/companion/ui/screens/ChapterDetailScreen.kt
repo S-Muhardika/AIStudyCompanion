@@ -112,11 +112,29 @@ fun ChapterDetailScreen(chId: String, vm: AppViewModel, onBack: () -> Unit, onOp
                 ) { page ->
                     when (page) {
                         0 -> TabMateri(chapter, mats, vm, onOpenEditor)
-                        1 -> TabCatatan(chapter, vm)
-                        2 -> TabRingkasan(chapter, mats, vm)
+                        1 -> TabCatatan(chapter) { notes -> vm.saveNotes(chapter, notes) }
+                        2 -> TabRingkasan(chapter, mats, vm.sumState, { vm.summarize(chapter) }, { vm.clearSumError() })
                         3 -> TabMindMap(chapter, vm)
-                        4 -> TabFlashcard(chapter, vm)
-                        5 -> TabDiskusi(chapter, vm)
+                        4 -> TabFlashcard(
+                            chapter, vm.flashcards, vm.flashcardsLoading, vm.flashcardsState,
+                            { vm.generateFlashcards(chapter) }, { front, back -> vm.addFlashcard(front, back) },
+                            { vm.clearFlashcardsError() }, { id -> vm.deleteFlashcard(id) }
+                        )
+                        5 -> TabDiskusi(
+                            chapter,
+                            remember(vm) {
+                                DiskusiUi(
+                                    messages = vm.chat, loading = vm.chatLoading, threads = vm.chatThreads,
+                                    activeThreadId = vm.activeThreadId, thinkingLevel = vm.chatThinkingLevel,
+                                    onNewThread = { vm.newChatThread() },
+                                    onSelectThread = { id -> vm.selectChatThread(id) },
+                                    onDeleteThread = { id -> vm.deleteChatThread(id) },
+                                    onSetThinkingLevel = { level -> vm.setChatThinkingLevel(level) },
+                                    onCancel = { vm.cancelChat() },
+                                    onSend = { text, chapterId, fallback -> vm.sendChat(text, chapterId, fallback) }
+                                )
+                            }
+                        )
                     }
                 }
             }

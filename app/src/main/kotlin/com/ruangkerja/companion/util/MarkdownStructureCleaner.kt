@@ -28,8 +28,18 @@ object MarkdownStructureCleaner {
     // lengkap di komentar isLinkHeavy. À-ÿ nyakup huruf berdiakritik Latin umum (kayak "matéri").
     private val WORD = Regex("[a-zA-ZÀ-ÿ]{2,}")
 
+    // [BARU, 29 Nov — perbaikan Jina] Gambar Markdown "![alt](url)" dan tautan tanpa teks "[](url)" (ikon/logo
+    // yang jadi link) cuma mengotori teks materi dan potongan RAG. Gambar dibuang DULU, baru tautan kosong —
+    // jadi "[![logo](img)](href)" (gambar di dalam link) ikut bersih jadi kosong lalu hilang.
+    private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\([^)]*\\)")
+    // [BARU, 30 Nov — audit efisiensi] Dua regex pelipat baris kosong dibuat sekali (dulu dibuat ulang tiap panggilan).
+    private val BLANK_PARAGRAPH_BREAK = Regex("\n\\s*\n")
+    private val BLANK_LINE_RUN = Regex("\n{3,}")
+    private val MD_EMPTY_LINK = Regex("\\[\\s*\\]\\([^)]*\\)")
+
     fun clean(raw: String, sourceUrl: String? = null): String {
-        val domainAdjusted = applyDomainRules(raw, sourceUrl)
+        val withoutNoise = MD_EMPTY_LINK.replace(MD_IMAGE.replace(raw, ""), "")
+        val domainAdjusted = applyDomainRules(withoutNoise, sourceUrl)
         val trailingCut = cutTrailingBoilerplate(domainAdjusted)
         val deboilerplated = stripLinkHeavyBlocks(trailingCut)
         val renumbered = fixListNumbering(deboilerplated)
@@ -177,7 +187,7 @@ object MarkdownStructureCleaner {
 
     // ── 1) Buang blok yang mayoritas isinya link (nav/daftar populer/dst) ──────────────────
     private fun stripLinkHeavyBlocks(text: String): String {
-        val blocks = text.split(Regex("\n\\s*\n"))
+        val blocks = text.split(BLANK_PARAGRAPH_BREAK)
         return blocks.filterNot { isLinkHeavy(it) }.joinToString("\n\n")
     }
 
@@ -251,6 +261,8 @@ object MarkdownStructureCleaner {
     }
 
     // ── 3) Rapikan baris kosong berlebih (sisa "lubang" dari blok yang dibuang, dst) ────────
+    // [UBAH, 29 Nov] trimEnd per baris DULU, baru lipat baris kosong beruntun — dulu urutannya kebalik, jadi baris
+    // yang isinya cuma spasi (sisa gambar/tautan yang dibuang) lolos dari pelipatan dan menyisakan "lubang".
     private fun collapseBlankLines(text: String): String =
-        text.replace(Regex("\n{3,}"), "\n\n").lines().joinToString("\n") { it.trimEnd() }
+        text.lines().joinToString("\n") { it.trimEnd() }.replace(BLANK_LINE_RUN, "\n\n")
 }

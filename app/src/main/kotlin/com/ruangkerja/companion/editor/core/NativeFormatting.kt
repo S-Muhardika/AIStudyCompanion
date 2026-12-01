@@ -66,13 +66,17 @@ private fun shiftStyles(styles: List<InlineStyleRange>, fromPos: Int, delta: Int
         r.copy(start = newStart, end = newEnd)
     }.filter { it.start < it.end }
 
+// [BARU, 30 Nov — audit efisiensi] Regex awalan daftar bernomor dibuat SEKALI di sini; dulu dibuat ulang di tiap
+// panggilan, termasuk isNumberedActiveAt yang jalan saat mengetik.
+private val NUMBERED_PREFIX = Regex("^\\d+\\.\\s")
+
 internal fun toggleBulletPrefix(text: String, styles: List<InlineStyleRange>, pos: Int): StyledFormatResult {
     val bounds = lineBoundsAt(text, pos)
     val lineStart = bounds.first; val lineEnd = bounds.last
     val line = text.substring(lineStart, lineEnd)
     val oldPrefixLen = when {
         line.startsWith("- ") -> 2
-        else -> Regex("^\\d+\\.\\s").find(line)?.value?.length ?: 0
+        else -> NUMBERED_PREFIX.find(line)?.value?.length ?: 0
     }
     val newLine = if (line.startsWith("- ")) line.removePrefix("- ") else "- " + line.drop(oldPrefixLen)
     val new = text.substring(0, lineStart) + newLine + text.substring(lineEnd)
@@ -86,7 +90,7 @@ internal fun toggleNumberedPrefix(text: String, styles: List<InlineStyleRange>, 
     val bounds = lineBoundsAt(text, pos)
     val lineStart = bounds.first; val lineEnd = bounds.last
     val line = text.substring(lineStart, lineEnd)
-    val numberedMatch = Regex("^\\d+\\.\\s").find(line)
+    val numberedMatch = NUMBERED_PREFIX.find(line)
     val newLine = if (numberedMatch != null) line.removePrefix(numberedMatch.value) else "1. " + line.removePrefix("- ")
     val new = text.substring(0, lineStart) + newLine + text.substring(lineEnd)
     val delta = newLine.length - line.length
@@ -96,7 +100,7 @@ internal fun toggleNumberedPrefix(text: String, styles: List<InlineStyleRange>, 
 }
 
 internal fun isBulletActiveAt(text: String, pos: Int): Boolean = text.substring(lineBoundsAt(text, pos).first, lineBoundsAt(text, pos).last).startsWith("- ")
-internal fun isNumberedActiveAt(text: String, pos: Int): Boolean = Regex("^\\d+\\.\\s").containsMatchIn(text.substring(lineBoundsAt(text, pos).first, lineBoundsAt(text, pos).last))
+internal fun isNumberedActiveAt(text: String, pos: Int): Boolean = NUMBERED_PREFIX.containsMatchIn(text.substring(lineBoundsAt(text, pos).first, lineBoundsAt(text, pos).last))
 
 /** Posisi [p] setelah [lo,hi) dihapus dari teks: sebelum [lo] gak berubah, setelah/persis di
  * [hi] geser mundur sepanjang rentang yang dihapus, DI DALAM rentang yang dihapus collapse

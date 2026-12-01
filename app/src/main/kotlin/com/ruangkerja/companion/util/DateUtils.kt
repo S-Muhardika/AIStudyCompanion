@@ -58,12 +58,6 @@ object DateUtils {
     fun parseDeadline(deadline: String): LocalDate? =
         if (deadline.isBlank()) null else try { LocalDate.parse(deadline) } catch (_: DateTimeParseException) { null }
 
-    /** Validasi murni format+rentang tanggal (dipakai sebelum kirim ke Google Calendar API). */
-    fun isValidDeadline(deadline: String): Boolean = parseDeadline(deadline) != null
-
-    /** LocalDate → "yyyy-MM-dd" (ISO) buat disimpan. */
-    fun formatDeadline(date: LocalDate): String = date.toString()
-
     /** "yyyy-MM-dd" → "25 Sep 2026" (Indonesia) buat ditampilin. String asli dibalikin apa
      * adanya kalau gagal parse (dari pada nampilin error/kosong ke user). */
     fun formatDeadlineDisplay(deadline: String): String = parseDeadline(deadline)?.format(DISPLAY_SHORT) ?: deadline

@@ -9,23 +9,20 @@ import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.data.sync.SyncManager
 import com.ruangkerja.companion.data.sync.SyncMetaStore
 import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.JinaExtractor
+import com.ruangkerja.companion.network.WebContentExtractor
 import com.ruangkerja.companion.ui.theme.AccentChoice
 import com.ruangkerja.companion.ui.theme.ThemeMode
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.DraftMatch
-import com.ruangkerja.companion.util.DRAFT_DORMANT_MS
 import com.ruangkerja.companion.util.MatchConfidence
-import com.ruangkerja.companion.util.generateChapterName
-import com.ruangkerja.companion.util.findMatchingWorkspace
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 
 data class AiState(val loading: Boolean = false, val error: String? = null)
 
 
-// [UBAH, 29 Nov] internal (dulu private): dipakai juga oleh FlashcardController.kt.
-internal val AppJson = Json { ignoreUnknownKeys = true }
+// [UBAH, 30 Nov — audit SOLID DIP] `AppJson` pindah ke util/AppJson.kt (satu konfigurasi Json untuk seluruh app).
 
 // [BARU, 18 Okt — ekosistem draft ronde 3] Top-level (BUKAN nested di dalam class AppViewModel)
 // supaya bisa diimport & dipakai langsung dari WorkspaceListScreen.kt buat render dialog
@@ -74,7 +71,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // [BARU, 29 Nov — audit SOLID, domain Detail Bab/Materi/Ringkasan AI] chapterDetail DI ATAS materialController
     // (memberinya StateFlow bab aktif) dan di atas alias `_chId` (bagian "Chapter detail" bawah).
     private val chapterDetail = ChapterDetailController(repo, viewModelScope, ai)
-    private val materialController = MaterialController(repo, viewModelScope, ai, chapterDetail.chapterId)
+    // [BARU, 29 Nov — audit SOLID langkah 3] Pengambil isi halaman web (Jina Reader) di balik interface; API key
+    // Jina dibaca TIAP permintaan dan hanya dipakai kalau Fitur Lanjutan aktif (sama seperti key AI pribadi).
+    private val webExtractor: WebContentExtractor =
+        JinaExtractor(apiKey = { if (ai.advancedEnabled) ai.jinaApiKey.ifBlank { null } else null })
+    private val materialController = MaterialController(repo, viewModelScope, ai, webExtractor, chapterDetail.chapterId)
 
     // ── Akun & Sinkronisasi (opsional, V2.0.1) ─────────────
     // [PECAH, 29 Nov — audit SOLID, domain Akun & Sinkronisasi] Login Google, keluar, sinkronisasi cloud, dan
