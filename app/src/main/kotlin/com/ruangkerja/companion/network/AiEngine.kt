@@ -1,6 +1,7 @@
 package com.ruangkerja.companion.network
 
 import android.content.Context
+import com.ruangkerja.companion.auth.AuthSession
 // [BARU, 14-15 Nov — streaming native Diskusi] dipakai chatStream() di bawah.
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -16,7 +17,8 @@ interface AiBackend {
     // GeminiDirectBackend (lihat thinkingConfigFor di sana) — OpenAiCompatibleService (Groq/Cerebras/
     // Custom BYOK) mengabaikannya sepenuhnya, SESUAI keputusan eksplisit William (reasoning
     // effort 1 model, BUKAN pemilihan model lain).
-    suspend fun chat(history: List<Pair<String, String>>, ctx: String?, thinkingLevel: String? = null): String
+    // [UBAH, 6 Des — v2.2.111] `userName` opsional (nama depan pengguna), diteruskan ke AiPrompts.chatSystem.
+    suspend fun chat(history: List<Pair<String, String>>, ctx: String?, thinkingLevel: String? = null, userName: String? = null): String
     suspend fun mindMap(text: String): String
     suspend fun enrichMindMap(structure: String, maxLinks: Int): String
     suspend fun textAction(action: String, text: String): String
@@ -51,8 +53,8 @@ abstract class PromptedAiBackend : AiBackend {
     override suspend fun summarize(text: String): String =
         complete(listOf("user" to AiPrompts.summarize(text)), AiPrompts.SYSTEM, DEFAULT_MAX_TOKENS, "summarize")
 
-    override suspend fun chat(history: List<Pair<String, String>>, ctx: String?, thinkingLevel: String?): String =
-        complete(history, AiPrompts.chatSystem(ctx), DEFAULT_MAX_TOKENS, "chat", thinkingLevel)
+    override suspend fun chat(history: List<Pair<String, String>>, ctx: String?, thinkingLevel: String?, userName: String?): String =
+        complete(history, AiPrompts.chatSystem(ctx, userName), DEFAULT_MAX_TOKENS, "chat", thinkingLevel)
 
     override suspend fun mindMap(text: String): String =
         complete(listOf("user" to AiPrompts.mindMap(text)), AiPrompts.MINDMAP_SYS, MINDMAP_MAX_TOKENS, "mindmap")
@@ -123,7 +125,9 @@ data class AiCustomConfig(val provider: AiProvider, val key: String, val baseUrl
  * "Lainnya (custom)" buat endpoint OpenAI-compatible apa pun yang nggak ada di daftar bawaan)
  * — nggak lewat edge function sama sekali, karena toh udah key milik user sendiri.
  */
-class AiEngine(private val context: Context) {
+class AiEngine(private val context: Context, private val auth: AuthSession) :
+    AiSummarizer, AiChapterGenerator, AiChatService, AiEmbedder, AiFlashcardGenerator,
+    AiMindMapService, AiTextActions, AiSettings {
     // [PECAH, 21 Nov — Kelompok A audit SOLID] Preferensi AI (saklar Fitur Lanjutan, konfigurasi
     // BYOK, level thinking Diskusi) SUDAH PINDAH ke kelas terpisah AiSettingsStore (file baru
     // network/AiSettingsStore.kt) — SRP: kelas ini (AiEngine) sekarang fokus ke ORKESTRASI
@@ -145,7 +149,7 @@ class AiEngine(private val context: Context) {
     private val CEREBRAS_MODELS = listOf("gpt-oss-120b", "zai-glm-4.7")
 
     // --- Fitur Lanjutan (saklar induk) — delegasi ke AiSettingsStore, lihat catatan di atas. ---
-    var advancedEnabled: Boolean
+    override var advancedEnabled: Boolean
         get() = settingsStore.advancedEnabled
         set(value) { settingsStore.advancedEnabled = value }
 
@@ -154,20 +158,20 @@ class AiEngine(private val context: Context) {
 
     // --- Konfigurasi lanjutan (BYOK) — delegasi ke AiSettingsStore, lihat catatan di atas. ---
     /** Konfigurasi tersimpan APA ADANYA, terlepas dari saklar Fitur Lanjutan (dipakai buat mengisi form di Settings). */
-    fun savedCustomConfig(): AiCustomConfig? = settingsStore.savedCustomConfig()
+    override fun savedCustomConfig(): AiCustomConfig? = settingsStore.savedCustomConfig()
 
-    fun saveCustomConfig(provider: AiProvider, key: String, baseUrl: String, model: String) =
+    override fun saveCustomConfig(provider: AiProvider, key: String, baseUrl: String, model: String) =
         settingsStore.saveCustomConfig(provider, key, baseUrl, model)
 
-    fun clearCustomConfig() = settingsStore.clearCustomConfig()
+    override fun clearCustomConfig() = settingsStore.clearCustomConfig()
 
     // --- Level thinking Diskusi — delegasi ke AiSettingsStore, lihat catatan di atas. ---
-    var chatThinkingLevel: String?
+    override var chatThinkingLevel: String?
         get() = settingsStore.chatThinkingLevel
         set(value) { settingsStore.chatThinkingLevel = value }
 
     // --- API key Jina Reader (Impor dari URL) — delegasi ke AiSettingsStore. ---
-    var jinaApiKey: String
+    override var jinaApiKey: String
         get() = settingsStore.jinaApiKey
         set(value) { settingsStore.jinaApiKey = value }
 
@@ -176,7 +180,7 @@ class AiEngine(private val context: Context) {
     // lama `gemini_api_key` terisi) — itu yang bikin saklar Fitur Lanjutan mati tapi app tetap
     // memakai key pribadi. Sekarang key pribadi HANYA dipakai lewat customConfig() (saklar aktif).
     // Lazy & dipertahankan (bukan dibuat ulang per panggilan).
-    private val proxyClient by lazy { AiProxyClient(context) }
+    private val proxyClient by lazy { AiProxyClient(context, auth) }
 
     private fun defaultBackend(): AiBackend = proxyClient
 
@@ -199,12 +203,12 @@ class AiEngine(private val context: Context) {
         return block(defaultBackend())
     }
 
-    suspend fun summarize(text: String) = run { it.summarize(text) }
+    override suspend fun summarize(text: String) = run { it.summarize(text) }
     // [UBAH, 13 Nov] Signature publik SENGAJA TETAP 2 parameter (tidak minta pemanggil nambah
     // argumen) — chatThinkingLevel disuntik dari sini (AiEngine sendiri yang nyimpennya),
     // bukan dioper eksplisit tiap kali oleh AppViewModel. Nggak ada pemanggil chat() lain yang
     // perlu diubah.
-    suspend fun chat(history: List<Pair<String, String>>, ctx: String?) = run { it.chat(history, ctx, chatThinkingLevel) }
+    override suspend fun chat(history: List<Pair<String, String>>, ctx: String?, userName: String?) = run { it.chat(history, ctx, chatThinkingLevel, userName) }
 
     // [BARU, 14-15 Nov — streaming native Diskusi, lihat project doc
     // audit-rencana-streaming-checkpoint-14nov2026.md] Jalur BARU, TERPISAH dari chat() di atas
@@ -219,10 +223,10 @@ class AiEngine(private val context: Context) {
     // itu streaming asli atau BYOK yang "dipalsukan" jadi streaming sekali-pancar. thinkingLevel
     // tetap disuntik dari chatThinkingLevel (BUKAN null) supaya perilaku BYOK 100% identik
     // dengan memanggil chat() lama — tidak ada regresi apa pun buat pengguna BYOK dari fitur ini.
-    fun chatStream(history: List<Pair<String, String>>, ctx: String?): Flow<ChatStreamEvent> {
+    override fun chatStream(history: List<Pair<String, String>>, ctx: String?, userName: String?): Flow<ChatStreamEvent> {
         customConfig()?.let { cfg ->
             return flow {
-                val text = backendFor(cfg).chat(history, ctx, chatThinkingLevel)
+                val text = backendFor(cfg).chat(history, ctx, chatThinkingLevel, userName)
                 emit(ChatStreamEvent.Delta(text = text, provider = cfg.provider.id, model = "non-streaming"))
                 emit(ChatStreamEvent.Done(provider = cfg.provider.id, model = "non-streaming", finishReason = "buffered", outputCharacters = text.length))
             }
@@ -230,16 +234,16 @@ class AiEngine(private val context: Context) {
         // 1500 = PromptedAiBackend.DEFAULT_MAX_TOKENS di bawah (private di companion object-nya,
         // tidak bisa direferensi langsung dari sini) — HARUS disamakan manual kalau nilai itu
         // pernah diubah di sana.
-        val system = AiPrompts.chatSystem(ctx)
+        val system = AiPrompts.chatSystem(ctx, userName)
         return proxyClient.chatStream(history, system, 1500, chatThinkingLevel)
     }
 
-    suspend fun mindMap(text: String) = run { it.mindMap(text) }
-    suspend fun enrichMindMap(structure: String, maxLinks: Int) = run { it.enrichMindMap(structure, maxLinks) }
-    suspend fun textAction(action: String, text: String) = run { it.textAction(action, text) }
-    suspend fun flashcards(text: String) = run { it.flashcards(text) }
-    suspend fun chaptersFromTopic(topic: String, count: Int?) = run { it.chaptersFromTopic(topic, count) }
-    suspend fun chaptersFromText(text: String) = run { it.chaptersFromText(text) }
+    override suspend fun mindMap(text: String) = run { it.mindMap(text) }
+    override suspend fun enrichMindMap(structure: String, maxLinks: Int) = run { it.enrichMindMap(structure, maxLinks) }
+    override suspend fun textAction(action: String, text: String) = run { it.textAction(action, text) }
+    override suspend fun flashcards(text: String) = run { it.flashcards(text) }
+    override suspend fun chaptersFromTopic(topic: String, count: Int?) = run { it.chaptersFromTopic(topic, count) }
+    override suspend fun chaptersFromText(text: String) = run { it.chaptersFromText(text) }
 
     // [BARU] Embedding buat RAG (Diskusi grounded) — SENGAJA gak lewat run{}/rantai fallback
     // provider kayak method lain di atas: cuma Gemini yang punya kemampuan embedding di app
@@ -249,7 +253,7 @@ class AiEngine(private val context: Context) {
     // Dulu penentunya pref lama `gemini_api_key`, bukan saklar. Kalau gagal, exception dilempar
     // apa adanya — pemanggil (ViewModel) menangkap & DIAMKAN (RAG cuma tidak aktif, fitur lain
     // tetap jalan).
-    suspend fun embed(texts: List<String>, taskType: String): List<List<Float>> {
+    override suspend fun embed(texts: List<String>, taskType: String): List<List<Float>> {
         val cfg = customConfig()
         return if (cfg != null && cfg.provider == AiProvider.GEMINI) GeminiDirectBackend(cfg.key).embed(texts, taskType)
         else proxyClient.embed(texts, taskType)

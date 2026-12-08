@@ -1,6 +1,10 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.DataReadiness
+import com.ruangkerja.companion.data.DraftStore
+import com.ruangkerja.companion.data.MaterialStore
+import com.ruangkerja.companion.data.WorkspaceStore
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.util.DRAFT_DORMANT_MS
 import com.ruangkerja.companion.util.DraftMatch
@@ -31,10 +35,13 @@ import kotlinx.coroutines.withContext
 // dipertahankan sebagai delegasi satu-baris, jadi NOL layar/UI yang perlu diubah.
 // Kelas ini `internal` & TANPA blok init — nggak ada coroutine yang jalan di konstruktor, jadi
 // kelas bug init-order v2.2.63 nggak bisa terulang di sini.
-// [BELUM DIUJI DI COMPILER]
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 internal class DraftSuggestionController(
-    private val repo: AppRepository,
+    private val readiness: DataReadiness,
+    private val workspaceStore: WorkspaceStore,
+    private val chapterStore: ChapterStore,
+    private val materialStore: MaterialStore,
+    private val draftStore: DraftStore,
     private val scope: CoroutineScope
 ) {
 
@@ -69,7 +76,7 @@ internal class DraftSuggestionController(
         val draft = _manualMoveWorkspacePicker.value ?: return
         _manualMoveWorkspacePicker.value = null
         scope.launch {
-            val chapters = repo.allChaptersOnce().filter { it.workspaceId == workspace.id }
+            val chapters = chapterStore.allChaptersOnce().filter { it.workspaceId == workspace.id }
             _chapterPicker.value = Triple(draft, workspace, chapters)
         }
     }
@@ -97,7 +104,7 @@ internal class DraftSuggestionController(
         _newChapterPrompt.value = null
         scope.launch {
             val chapter = Chapter(workspaceId = p.workspace.id, name = name.trim().ifBlank { p.suggestedName }, orderIndex = p.orderIndex)
-            repo.insertChapter(chapter)
+            chapterStore.insertChapter(chapter)
             finishMoveDraft(p.draft, p.workspace, p.confidence, chapter)
         }
     }
@@ -115,8 +122,8 @@ internal class DraftSuggestionController(
         resolvedChapterName: String? = null
     ) {
         val id = suggestionId(draft.id, workspace.id)
-        val existing = repo.suggestions().first().firstOrNull { it.id == id }
-        repo.upsertSuggestion(
+        val existing = draftStore.suggestions().first().firstOrNull { it.id == id }
+        draftStore.upsertSuggestion(
             (existing ?: DraftSuggestion(
                 id = id, draftId = draft.id, draftTitleSnapshot = draft.title,
                 draftContentSnapshot = draft.content,
@@ -149,7 +156,7 @@ internal class DraftSuggestionController(
     // (DRAFT_DORMANT_MS) — lihat komentar di util/DraftMatcher.kt.
     suspend fun checkDraftMatch(draft: Draft) {
         if (System.currentTimeMillis() < draft.snoozedMatchUntil) return
-        val match = findMatchingWorkspace(draft, repo.allWorkspacesOnce()) ?: return
+        val match = findMatchingWorkspace(draft, workspaceStore.allWorkspacesOnce()) ?: return
         upsertSuggestionStatus(draft, match.workspace, match.confidence, "PENDING")
     }
 
@@ -163,15 +170,15 @@ internal class DraftSuggestionController(
      *  (SEEN = "udah pernah ditunjukin ke user"), cuma sekarang dipicu oleh WAKTU, bukan INSTAN. */
     suspend fun checkDormantMatches() {
         // [FIX, 27 Nov] suggestions.json dimuat di heavyJob LocalStorage yang TIDAK nge-gate
-        // isReady (cuma coreJob yang nge-gate) — tanpa nunggu ini, repo.suggestions().first() di
+        // isReady (cuma coreJob yang nge-gate) — tanpa nunggu ini, draftStore.suggestions().first() di
         // bawah bisa kebaca LIST KOSONG kalau dipanggil tepat setelah isReady (persis titik
         // panggil init{} AppViewModel), jadi pop-up draft dormant diam-diam gak muncul.
-        repo.awaitFullyReady()
+        readiness.awaitFullyReady()
         if (_draftMatch.value != null) return
         val now = System.currentTimeMillis()
-        val drafts = repo.drafts().first()
-        val workspaces = repo.allWorkspacesOnce()
-        val pending = repo.suggestions().first().filter { it.status == "PENDING" }
+        val drafts = draftStore.drafts().first()
+        val workspaces = workspaceStore.allWorkspacesOnce()
+        val pending = draftStore.suggestions().first().filter { it.status == "PENDING" }
         for (s in pending) {
             val draft = drafts.firstOrNull { it.id == s.draftId } ?: continue
             if (now - draft.updatedAt < DRAFT_DORMANT_MS) continue
@@ -205,12 +212,12 @@ internal class DraftSuggestionController(
         // WAJIB nunggu heavyJob: suggestions.json dimuat di sana. Kalau tidak nunggu, daftar
         // suggestion kebaca kosong → SEMUA draft keliatan "belum diproses" → entri lama
         // (mis. DISMISSED) ketimpa/duplikat jadi PENDING. Lihat catatan di checkDormantMatches().
-        repo.awaitFullyReady()
-        val drafts = repo.drafts().first()
+        readiness.awaitFullyReady()
+        val drafts = draftStore.drafts().first()
         if (drafts.isEmpty()) return
-        val workspaces = repo.allWorkspacesOnce()
+        val workspaces = workspaceStore.allWorkspacesOnce()
         if (workspaces.isEmpty()) return
-        val handled = repo.suggestions().first().map { it.draftId }.toSet()
+        val handled = draftStore.suggestions().first().map { it.draftId }.toSet()
         val now = System.currentTimeMillis()
         // Pencocokan (Regex per kata kunci per workspace per draft) dipindah ke Dispatchers.Default
         // supaya gak numpuk di main thread pas startup; penulisannya tetap berurutan di bawah.
@@ -239,7 +246,7 @@ internal class DraftSuggestionController(
      *  Dialog, jadi nggak keputus walau dialog-nya udah keburu ilang dari layar. */
     fun saveDraftAndCheckMatch(draft: Draft, shouldSave: Boolean, onDone: () -> Unit) {
         scope.launch {
-            if (shouldSave) repo.upsertDraft(draft.copy(updatedAt = System.currentTimeMillis()))
+            if (shouldSave) draftStore.upsertDraft(draft.copy(updatedAt = System.currentTimeMillis()))
             checkDraftMatch(draft)
             onDone()
         }
@@ -252,8 +259,8 @@ internal class DraftSuggestionController(
     fun reopenSuggestion(s: DraftSuggestion) {
         if (s.status != "SEEN" && s.status != "SNOOZED" && s.status != "PENDING") return
         scope.launch {
-            val draft = repo.drafts().first().firstOrNull { it.id == s.draftId } ?: return@launch
-            val ws = repo.allWorkspacesOnce().firstOrNull { it.id == s.workspaceId } ?: return@launch
+            val draft = draftStore.drafts().first().firstOrNull { it.id == s.draftId } ?: return@launch
+            val ws = workspaceStore.allWorkspacesOnce().firstOrNull { it.id == s.workspaceId } ?: return@launch
             val confidence = if (s.confidence == "HIGH") MatchConfidence.HIGH else MatchConfidence.MEDIUM
             _draftMatch.value = draft to DraftMatch(ws, confidence)
         }
@@ -273,7 +280,7 @@ internal class DraftSuggestionController(
         _draftMatch.value = null
         val sixHours = 6 * 60 * 60 * 1000L
         scope.launch {
-            repo.upsertDraft(draft.copy(snoozedMatchUntil = System.currentTimeMillis() + sixHours))
+            draftStore.upsertDraft(draft.copy(snoozedMatchUntil = System.currentTimeMillis() + sixHours))
             upsertSuggestionStatus(draft, match.workspace, match.confidence, "SNOOZED")
         }
     }
@@ -288,7 +295,7 @@ internal class DraftSuggestionController(
         val (draft, match) = _draftMatch.value ?: return
         _draftMatch.value = null
         scope.launch {
-            repo.upsertDraft(draft.copy(dismissedMatchWorkspaceIds = draft.dismissedMatchWorkspaceIds + match.workspace.id))
+            draftStore.upsertDraft(draft.copy(dismissedMatchWorkspaceIds = draft.dismissedMatchWorkspaceIds + match.workspace.id))
             upsertSuggestionStatus(draft, match.workspace, match.confidence, "DISMISSED")
         }
     }
@@ -302,7 +309,7 @@ internal class DraftSuggestionController(
         val (draft, match) = _draftMatch.value ?: return
         _draftMatch.value = null
         scope.launch {
-            val siblingChapters = repo.allChaptersOnce().filter { it.workspaceId == match.workspace.id }
+            val siblingChapters = chapterStore.allChaptersOnce().filter { it.workspaceId == match.workspace.id }
             if (siblingChapters.size > 1) {
                 _chapterPicker.value = Triple(draft, match.workspace, siblingChapters)
             } else {
@@ -321,7 +328,7 @@ internal class DraftSuggestionController(
 
     // [DIGABUNG, audit duplikasi 2 Okt] Dulu ekspresi ini disalin di moveDraftToChapter & moveDraftToNewChapter.
     private suspend fun suggestionConfidence(draftId: String, workspaceId: String): MatchConfidence =
-        repo.suggestions().first().firstOrNull { it.id == suggestionId(draftId, workspaceId) }
+        draftStore.suggestions().first().firstOrNull { it.id == suggestionId(draftId, workspaceId) }
             ?.let { if (it.confidence == "HIGH") MatchConfidence.HIGH else MatchConfidence.MEDIUM } ?: MatchConfidence.MEDIUM
 
     /** User milih bab spesifik di chapterPicker. */
@@ -351,8 +358,8 @@ internal class DraftSuggestionController(
     /** Draft jadi Material baru di bawah [chapter], draft ASLINYA dihapus (pindah, bukan
      *  disalin/digandakan), suggestion-nya direkam ACCEPTED + nama bab tujuan buat histori. */
     private suspend fun finishMoveDraft(draft: Draft, workspace: Workspace, confidence: MatchConfidence, chapter: Chapter) {
-        repo.insertMaterial(Material(chapterId = chapter.id, title = draft.title, content = draft.content))
-        repo.deleteDraft(draft.id)
+        materialStore.insertMaterial(Material(chapterId = chapter.id, title = draft.title, content = draft.content))
+        draftStore.deleteDraft(draft.id)
         upsertSuggestionStatus(draft, workspace, confidence, "ACCEPTED", resolvedChapterName = chapter.name)
     }
 }

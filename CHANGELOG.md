@@ -19,7 +19,300 @@ Catatan:
 - `CHANGELOG.md` ditulis ulang mengikuti Keep a Changelog 1.1.0: bagian `[Unreleased]`, tanggal ISO, kategori standar, satu entri per versi, bahasa formal, dan tautan ke arsip untuk versi lama.
 - `README.md` bagian 13 (dokumentasi) diperbaiki agar menunjuk ke berkas yang benar-benar ada.
 
-## [2.2.89] - 2026-11-30 (BELUM DIKONFIRMASI BUILD)
+## [2.2.120] - 2026-12-08 (BELUM DIKONFIRMASI BUILD)
+### Keamanan
+- Login memakai alur PKCE (`flowType = FlowType.PKCE`). Sebelumnya (alur implicit) tautan `com.ruangkerja.companion://login-callback#access_token=...` dari aplikasi atau halaman web lain bisa memasukkan aplikasi ke akun penyerang. Dialog kata sandi baru kini dikenali lewat jendela waktu `RecoveryRequest` (dibuka saat permintaan atur ulang terkirim), bukan `type=recovery` di tautan.
+- Aturan backup Android juga mengecualikan berkas preferensi bawaan library Supabase (lokasi penyimpanan sesi, belum diverifikasi di perangkat).
+### Diubah
+- `SupabaseAuthSession` menerima penyedia `SharedPreferences`; `SupabaseAuthManager.handleDeepLink` menerima `prefs`.
+- Penanda `[BELUM DIUJI DI COMPILER ...]` yang sudah usang dihapus dari 21 komentar (semua berkas itu sudah terbangun sukses).
+### Dokumen
+- Laporan audit pra-rilis `docs/audit/pra-rilis-08des2026.md`; K-44; label build v2.2.119 dicabut.
+
+## [2.2.119] - 2026-12-08
+### Ditambahkan
+- Tombol masuk berlogo untuk Google, Discord, Facebook, dan Email (`LoginBrandButton.kt`). Logo resmi diletakkan pemilik proyek sebagai `brand_google`, `brand_discord`, `brand_facebook` di `res/drawable-xhdpi/`; bila belum ada, tombol memakai ikon pengganti (logo dicari saat aplikasi berjalan, jadi build tidak bergantung pada berkas itu).
+- Ikon `ic_mail` (katalog RkrIcon menjadi 98 ikon).
+- `docs/TUGAS_PEMILIK_PROYEK.md`: daftar tugas pemilik proyek yang berada di luar kode.
+### Diubah
+- Tombol "Masuk dengan Google" kini bergaya garis seperti tombol masuk lain (sebelumnya tombol aksen penuh).
+### Dokumen
+- Label build v2.2.118 dicabut (build sukses setelah rev2).
+
+## [2.2.118] - 2026-12-08
+### Ditambahkan
+- Cara masuk baru di halaman Akun: email + kata sandi (masuk, daftar, lupa kata sandi), Discord, dan Facebook, semuanya lewat Supabase Auth. Penyedia sosial membuka peramban lalu kembali ke aplikasi lewat deep link `com.ruangkerja.companion://login-callback` (`AuthCallbackActivity`).
+- Dialog "Buat Kata Sandi Baru" yang muncul setelah tautan atur ulang kata sandi dari email dibuka.
+- `auth/AuthInput.kt` (validasi email dan kata sandi, pesan galat berbahasa Indonesia, pengenal tautan), `LoginController`, `AuthInputTest`, `LoginControllerTest`.
+- `docs/LOGIN_BARU_DASHBOARD.md`: langkah dashboard Supabase, Discord, dan Facebook yang wajib dikerjakan pemilik proyek.
+### Diubah
+- `AuthSession` bertambah lima fungsi (email, daftar, atur ulang, ganti kata sandi, login sosial). `AppInput` menerima opsi keyboard, transformasi tampilan, dan ikon akhir (bawaan tidak berubah).
+- Kebijakan privasi, halaman hapus akun, dan catatan Play Data Safety memuat cara masuk baru.
+### Dokumen
+- Label build v2.2.117 dicabut (build sukses).
+
+## [2.2.117] - 2026-12-07
+### Ditambahkan
+- Halaman web untuk GitHub Pages di `docs/`: `privasi.html` (kebijakan privasi, termasuk ringkasan bahasa Inggris dan pernyataan Limited Use Google), `hapus-akun.html` (cara hapus akun di aplikasi dan lewat email), `index.html`, dan `.nojekyll`. Kontak: satriomuhardika211@gmail.com (utama), satriomuhardika000@gmail.com (cadangan).
+- Pengaturan > Data & Privasi: baris "Kebijakan Privasi" dan "Hapus Akun dan Data" yang membuka halaman di atas (`LegalLinks.kt`).
+- `docs/VERIFIKASI_OAUTH_GOOGLE.md`: persiapan verifikasi scope `calendar.events` (isian, penjelasan penggunaan scope, skenario video demo, daftar periksa).
+### Dihapus
+- Dependensi `androidx.compose.material:material-icons-extended` dari `app/build.gradle` (kode tidak lagi memakai ikon Material sejak v2.2.115).
+### Dokumen
+- Label build v2.2.116 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-41; `docs/PLAY_DATA_SAFETY.md` bagian 5; `docs/audit/integrasi-aset-rkr-06des2026.md`: tambahan bagian 13.
+
+## [2.2.116] - 2026-12-07
+### Ditambahkan
+- Hapus akun dari dalam aplikasi (halaman Akun, tombol "Hapus Akun…", hanya saat sudah masuk). Dialog konfirmasi menjelaskan akibatnya dan meminta pengguna mengetik "HAPUS" sebelum tombol konfirmasi aktif. Setelah berhasil: akun dan seluruh datanya di cloud terhapus permanen, catatan sinkron di perangkat direset, pengguna keluar, nama dan foto profil di perangkat dilupakan. Data lokal di HP dan event Google Calendar yang sudah dibuat tidak dihapus. Gagal (mis. offline): akun tidak berubah, pesan galat tampil di dialog, bisa dicoba lagi.
+- Fungsi server `delete_my_account()` (migrasi `delete_my_account_rpc`, `SECURITY DEFINER`, hanya menghapus akun pemanggil; tidak bisa dipanggil tanpa login). Data akun ikut terhapus lewat `ON DELETE CASCADE`.
+- `AccountDeletionController` (baru) dan `CloudSync.deleteAccount()` (`SyncManager`). Tes: `AccountDeletionControllerTest` (6).
+### Dokumen
+- Label build v2.2.115 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-40; `docs/PLAY_DATA_SAFETY.md` bagian 5 dan 3 diperbarui; `docs/audit/integrasi-aset-rkr-06des2026.md`: tambahan bagian 12.
+
+## [2.2.115] - 2026-12-07
+### Ditambahkan
+- 12 ikon RKR untuk sisa pemakaian Material (`ic_*.xml`, gaya sama): bendera, perluas, ciutkan, tongkat ajaib, mikrofon, kurang, layar penuh, gambar rusak, kalender dicoret, penggeser, pindai, dan pindahkan folder. Katalog `RkrIcon` kini 97 entri.
+- 7 ilustrasi Empty State baru (`es_07` sampai `es_13`, palet yang sama dengan enam yang lama) untuk Aktivitas, Tugas (kosong dan kosong per status), Flashcard, Ringkasan, Mind Map, Diskusi, dan Notifikasi (saran draft). Kini ada 13 ilustrasi.
+### Diubah
+- Seluruh sisa ikon Material (52 pemakaian) diganti ikon RKR. Tidak ada lagi pemakaian `Icons.*` di kode; impor `androidx.compose.material.icons` yang tidak terpakai dihapus dari 41 berkas. Hati Favorit kini memakai ikon garis `Favorite`; status aktif dibedakan warna seperti sebelumnya.
+- `SpeedDialFab`: parameter `mainIcon` kini bertipe `ImageVector?` (bawaan ikon tambah RKR), supaya tidak ada ikon Material di nilai bawaan parameter.
+
+## [2.2.114] - 2026-12-07
+### Diubah
+- Ikon RKR kini dipasang di seluruh aplikasi menggantikan ikon Material pada 221 titik di 35 berkas (tambah, tutup, hapus, ubah, cari, kembali, bagikan, menu, info, peringatan, chevron, centang, kotak pilihan, lonceng, pin, folder, buku, tautan, gambar, kamera, unggah, unduh, sinkron, lihat/sembunyi, tampilan daftar/kisi, kalender, jam, salin, toolbar editor, pengaturan, akun, terang/gelap, dan lainnya).
+- Ikon Material yang tidak punya padanan jelas sengaja dipertahankan (hati Favorit, `EditNote`, `Description`, `TaskAlt`, `Flag`, `Tune`, `Fullscreen`, dan sebagian lain; sisa 52 pemakaian). Tidak ada fungsi, navigasi, atau struktur layar yang berubah.
+
+## [2.2.113] - 2026-12-06
+### Ditambahkan
+- 54 ikon RKR tambahan (`res/drawable/ic_*.xml`, VectorDrawable, gaya yang sama dengan 31 ikon sebelumnya: 24 dp, garis 1,75, ujung bulat, putih untuk di-tint) untuk ikon yang dipakai aplikasi tetapi belum ada di Asset Library v1: panah dan buka-tutup (4 chevron, panah kanan), AI (`sparkles`), centang, kotak centang, radio, pin, penanda, simpan, lonceng (dua), jam, tautan, lampiran, berkas, gambar, kamera, unggah, unduh, sinkron, awan (tiga), lihat/sembunyi, tampilan daftar/kisi, pengaturan, akun, masuk, keluar, salin, kirim, henti, terang, gelap, dan 13 ikon toolbar editor (tebal, miring, garis bawah, coret, daftar poin, daftar bernomor, kutipan, kode, judul, tabel, garis pemisah, urungkan, ulangi).
+- Semua ikon baru terdaftar di katalog `RkrIcon` (kini 85 entri). Tes `RkrAssetResourcesTest` menjaga jumlah dan memastikan katalog dan berkas di `res/drawable/` sama persis (4 tes menjadi 5).
+### Diubah
+- Tidak ada perubahan tampilan: ikon baru belum dipasang di layar mana pun. Pemasangan menggantikan ikon Material dilakukan bertahap pada versi berikutnya.
+### Dokumen
+- Label build v2.2.112 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-37; `docs/audit/integrasi-aset-rkr-06des2026.md`: tambahan bagian 9.
+
+## [2.2.112] - 2026-12-06
+### Ditambahkan
+- RKR Asset Library v1: 31 ikon UI (`res/drawable/ic_*.xml`, VectorDrawable), 6 ilustrasi Empty State (`res/drawable/es_*.xml`), dan 9 Content Preview WebP Lossless (`res/drawable-xhdpi/tile_*.webp`, 192 px = 96 dp). Nama resource snake_case, tanpa duplikat PNG/WebP.
+- Paket `ui/assets`: katalog `RkrIcon` (31 ikon, `Icon(RkrIcon.Home.vector(), …)`), `RkrIllustration` (6 ilustrasi), `RkrContentPreview` (9 preview), dan `RkrIllustrationPalette` yang memetakan warna ilustrasi ke token tema.
+- Ilustrasi Empty State mengikuti mode Terang/Gelap dan aksen yang dipilih (warna dipetakan ke token tema saat digambar dari satu berkas sumber).
+- Tes: `RkrIllustrationPaletteTest` (6) dan `RkrAssetResourcesTest` (4, menjaga konvensi resource aset).
+### Diubah
+- Ikon RKR menggantikan ikon Material pada titik yang jelas padanannya: bottom navigation (Beranda, Aktivitas, Jadwal), Akses Cepat Beranda (Draft, Favorit, Kalender, Todo List), enam tab Bab, ikon jenis pada ringkasan Aktivitas, dan ikon jenis pada baris Favorit. Tab yang aktif kini dibedakan dengan warna aksen, tidak lagi dengan ikon terisi.
+- Enam kondisi kosong memakai ilustrasi sebagai pengganti lencana ikon: belum ada ruang kerja (Beranda), belum ada bab, belum ada materi, pencarian tanpa hasil, Favorit kosong, dan daftar draft di menu samping kosong. Kondisi kosong lain tetap memakai lencana ikon.
+- `EmptyView` menerima parameter opsional `illustration`; pemanggil lama tidak berubah.
+- Ikon Material lain (sekitar 250 pemakaian) tidak diganti pada versi ini. Ikon launcher, navigasi, dan fungsi aplikasi tidak berubah.
+### Dokumen
+- Label build v2.2.111 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-36; `docs/ARSITEKTUR.md`; `docs/audit/integrasi-aset-rkr-06des2026.md` (baru): pemetaan 46 aset, keputusan, pemeriksaan, dan sisa pekerjaan.
+
+Rincian: [integrasi aset RKR](docs/audit/integrasi-aset-rkr-06des2026.md).
+
+## [2.2.111] - 2026-12-06
+### Ditambahkan
+- Halaman Akun, terpisah dari Pengaturan (`ui/screens/AkunScreen.kt`, rute `akun`): kartu profil (foto, nama, email, tombol Ubah Nama) dan grup Akun & Sinkronisasi (masuk, sinkron, keluar, pindah akun). Pengaturan kini hanya berisi Tampilan, Lanjutan, Notifikasi, serta Data & Privasi.
+- Nama tampilan yang dapat diubah dan ikut tersinkron antarperangkat, disimpan di kolom `profiles.display_name` (maksimal 80 karakter; tidak perlu perubahan server). Nama hanya ada setelah masuk. Setelah disimpan, nama dibaca ulang dari server untuk memastikan benar-benar tersimpan. Paket baru `data/profile/` (`ProfileStore`, `ProfileCache`, `AvatarLoader`, aturan murni di `ProfileModels.kt`) dan `viewmodel/ProfileController.kt`.
+- Foto profil dari akun Google (hanya dibaca): diunduh lewat https saja, maksimal 2 MB, dikecilkan, dan disimpan di cache aplikasi. Tanpa foto: huruf pertama nama; tanpa login: ikon akun.
+- Titik masuk ke halaman Akun: ikon profil di header Beranda (kini foto akun, sebelumnya membuka Pengaturan) dan baris profil baru di bawah Pengaturan di menu samping (foto dan nama akun; belum masuk: "Akun" dan "Belum masuk").
+- Sapaan Beranda memuat nama depan setelah masuk ("Selamat pagi, William"); tanpa login tetap tanpa nama.
+- Diskusi: nama depan dikirim ke AI sebagai catatan opsional bersama aturan "sebut hanya bila wajar, paling banyak sekali per jawaban, jangan dipaksakan" (K-34). Tidak dikirim bila belum masuk. Jalur lain (ringkasan, flashcard, mind map, dan seterusnya) tidak menerima nama.
+- Tes: `ProfileModelsTest` (10), `ProfileControllerTest` (15), `AiPromptsChatSystemTest` (5), dan tambahan pada `HttpClientsTest` (klien gambar).
+### Diubah
+- Tombol Sinkron kini juga menyegarkan profil (nama yang diubah di perangkat lain ikut masuk). Keluar menghapus salinan profil dari perangkat.
+- `SettingsAkun` berganti nama menjadi `AkunUi` dan pindah ke `AkunScreen.kt`; `AkunGroup` pindah ke `AkunGroup.kt` dan `DataGroup` ke `SettingsDataGroup.kt`. `SettingsAccountGroups.kt` dikosongkan dan boleh dihapus.
+- `HttpClients` mendapat klien `image` (connect 15 s, read 20 s, panggilan 30 s, tidak mengikuti pengalihan https ke http).
+- `WorkspaceListScreen` dan `HomeDrawerContent` menerima paket `ProfilRingkas` dan `onProfile` (menggantikan `onSettings` pada Beranda).
+### Dokumen
+- Label build v2.2.110 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-34 dan K-35 (K-03 diberi catatan); `docs/ARSITEKTUR.md`; `docs/PLAY_DATA_SAFETY.md` (nama ke penyedia AI); `docs/audit/akun-profil-06des2026.md` (baru).
+
+Rincian: [halaman Akun dan profil](docs/audit/akun-profil-06des2026.md).
+
+## [2.2.110] - 2026-12-06
+### Ditambahkan
+- Layar "Lisensi Sumber Terbuka" (dialog di Pengaturan > Data & Privasi): lisensi aplikasi (MIT, hak cipta © 2026 S-Muhardika) dan daftar pustaka pihak ketiga beserta lisensinya, sebagai atribusi. Berkas baru `ui/screens/LicensesDialog.kt`.
+- `docs/PLAY_DATA_SAFETY.md`: bahan jawaban formulir Data Safety Play Console, disusun dari kode dan skema server.
+### Diubah
+- `androidx.credentials` dan `credentials-play-services-auth` dari 1.7.0-alpha03 ke 1.6.0 (stabil). API yang dipakai (`CredentialManager`, `GetCredentialRequest`, `CustomCredential`, `GetCredentialException`) sudah ada di versi stabil.
+### Dokumen
+- Label build v2.2.107, v2.2.108, dan v2.2.109 dicabut (build sukses).
+- `docs/KEPUTUSAN.md`: K-33; `docs/audit/kesiapan-rilis-06des2026.md` (baru): temuan dan sisa pekerjaan sebelum rilis publik.
+
+Rincian: [kesiapan rilis](docs/audit/kesiapan-rilis-06des2026.md).
+
+## [2.2.109] - 2026-12-05
+### Diubah
+- Prinsip OCP, perilaku tidak berubah: operasi tambah, ganti, ubah, hapus, dan kosongkan di `LocalStorage` kini memakai kelas generik `CrudStore` (`data/db/CrudStore.kt`) untuk sepuluh daftar (Ruang Kerja, Bab, Materi, Tugas, Draf, Jadwal, chunk, Saran, utas dan pesan Diskusi). Dulu tiap entitas menyalin pola baca-hitung-tulis-isi memori sendiri (±35 salinan); kini entitas baru cukup satu baris deklarasi. Urutan (berkas lebih dulu, lalu memori), aturan duplikat id, dan kegagalan tulis yang tidak membatalkan pembaruan memori sama seperti sebelumnya.
+- Sinkronisasi: `SyncManager` tidak lagi punya satu fungsi push dan satu fungsi pull per entitas (11 fungsi hampir identik). Tiap entitas kini satu `SyncStep` di `data/sync/SyncSteps.kt` (`standardSyncStep` untuk bentuk standar, `FlashcardSyncStep` untuk flashcard), dan `syncNow()` mengulang daftar itu dengan urutan yang sama seperti dulu. Pemetaan tombstone (`tableAndIdColumnFor`) ikut dari daftar yang sama.
+### Ditambahkan
+- Tes `CrudStoreTest` (11 tes) dan `SyncStepsTest` (3 tes: urutan langkah mengikuti foreign key, nama tabel dan kolom id, satu langkah per entitas).
+### Dokumen
+- `docs/KEPUTUSAN.md`: K-32; `docs/ARSITEKTUR.md`, `docs/audit/README.md`, dan `docs/audit/ocp-crudstore-05des2026.md` (baru).
+
+Rincian: [OCP CrudStore dan langkah sinkron](docs/audit/ocp-crudstore-05des2026.md).
+
+## [2.2.108] - 2026-12-05
+### Diubah
+- Prinsip SRP, perilaku tidak berubah (langkah kedua): tujuh berkas Kotlin terbesar dipecah menurut tanggung jawab. Isi dan komentar dipindah apa adanya; satu-satunya perubahan di dalam kode adalah `private` menjadi `internal` pada deklarasi tingkat atas yang kini berbeda berkas.
+  - `MainActivity.kt` (750 → 255 baris): dialog tingkat akar ke `AppRootDialogs.kt`; tab dan bilah navigasi bawah (`NavTab`, `TABS`, `AppBottomBar`) ke `AppNavigation.kt`; definisi rute `NavHost` ke `AppNavRoutes.kt` (satu fungsi ekstensi `NavGraphBuilder` per rute: `homeRoute`, `workspaceRoute`, `chapterRoute`, `editorRoute`, `activityRoute`, `scheduleRoute`, `favoritRoute`, `settingsRoute`).
+  - `WorkspaceListScreen.kt` (785 → 567): menu buat, kartu, dan kepala grid ke `WorkspaceListParts.kt`.
+  - `TabMindMap.kt` (725 → 343): lembar dan dialog node, kategori, tautan, dan garis besar ke `MindMapDialogs.kt`.
+  - `JadwalScreen.kt` (725 → 500): menu buat, kartu kalender, dan baris mendatang ke `JadwalParts.kt`.
+  - `SettingsScreen.kt` (689 → 294): grup Lanjutan dan AI ke `SettingsAiGroups.kt`; grup Akun dan Data ke `SettingsAccountGroups.kt`.
+  - `DraftEditor.kt` (676 → 424): model blok Draf, penguraian, serialisasi, regex, dan transformasi teks kaya ke `DraftText.kt`.
+  - `CommonComponents.kt` (601 → 476): baris dan dialog entri jadwal ke `ScheduleEntryParts.kt`.
+### Dokumen
+- `docs/audit/srp-berkas-ui-04des2026.md`: bagian Langkah 2; `docs/ARSITEKTUR.md` dan `docs/audit/README.md` diperbarui.
+
+Rincian: [SRP berkas UI](docs/audit/srp-berkas-ui-04des2026.md).
+
+## [2.2.107] - 2026-12-05
+### Diperbaiki
+- Kegagalan menulis data ke penyimpanan HP (disk penuh, galat I/O) tidak lagi diabaikan diam-diam: penyimpanan melaporkannya, dan layar menampilkan pesan "Data tidak dapat disimpan ke penyimpanan perangkat" (paling sering sekali tiap 15 detik, supaya simpan otomatis yang gagal berulang tidak membanjiri layar). Dulu memori sudah berubah sementara berkas tidak, dan pengguna baru tahu setelah data hilang saat aplikasi dibuka lagi.
+- Menyimpan `flashcards.json` kini dilaporkan dengan cara yang sama; sebelumnya galat tulisnya dilempar ke pemanggil tanpa penangan.
+- Hapus Bab dan hapus Ruang Kerja kini menulis data anak lebih dulu (chunk, percakapan, flashcard, materi, tugas) dan data induk paling akhir (Bab lalu Ruang Kerja), serta berhenti di kegagalan pertama. Dulu Ruang Kerja ditulis di urutan ketiga dan kegagalan diabaikan, sehingga kegagalan di tengah dapat meninggalkan chunk, flashcard, atau percakapan yatim. Kini kegagalan di tengah meninggalkan induk beserta sisa isinya, dan menghapus ulang menuntaskannya.
+### Ditambahkan
+- `WriteFailure`, `JsonFileStore.failures`, `LocalDataSource.writeFailures` (anggota ke-54), `AppRepository.writeFailures`, `AppViewModel.storageWriteFailures`, dan `util/NotifyThrottle.kt`.
+- Tes `WriteFailureTest` (4 tes: kegagalan tulis dilaporkan dan berkas lama utuh, flashcard, hapus Bab, hapus Ruang Kerja) dan `NotifyThrottleTest` (3 tes).
+### Dokumen
+- `docs/KEPUTUSAN.md`: K-30 (kegagalan tulis dilaporkan, memori tetap diperbarui) dan K-31 (`Block` dan `DraftBlock` tetap terpisah); butir "ditunda" yang sudah selesai dihapus.
+
+Rincian: [fondasi data](docs/audit/fondasi-data-05des2026.md).
+
+## [2.2.106] - 2026-12-04
+### Diubah
+- Prinsip SRP, perilaku tidak berubah (langkah pertama): `NotebookEditor.kt` (721 baris) dipecah menurut tanggung jawab. `NotebookEditor.kt` (378 baris) tetap merakit layar editor (judul, urungkan dan ulangi, simpan otomatis, aksi AI, pemilih gambar); `EditorBlockList.kt` (262 baris) menggambar daftar blok dan pil status; `EditorToolbar.kt` (172 baris) memuat toolbar format dan penurunan status format (`ToolbarFormatState`).
+- Toolbar tidak lagi mengenal `CommandDispatcher`, pemilih gambar, atau AI: tindakannya diteruskan lewat lambda, dan tombol AI disembunyikan bila lambda AI bernilai null.
+### Dokumen
+- `docs/audit/README.md`: baris audit multi bahasa yang tercantum dua kali dihapus, dan laporan baru ditambahkan.
+
+Rincian: [SRP berkas UI](docs/audit/srp-berkas-ui-04des2026.md).
+
+## [2.2.105] - 2026-12-04
+### Ditambahkan
+- Composition root yang sebenarnya (DIP langkah kedelapan): `AppContainer` merakit semua objek konkret (`prefs`, `syncMeta`, `repository`, `authSession`, `ai`, `webExtractor`, `cloudSync`) secara malas, dan `RkrApplication` memilikinya satu per proses; `RkrApplication` didaftarkan di AndroidManifest.xml lewat `android:name`. Koreksi: bagian ini sudah dikirim di zip v2.2.92 (`AppContainer.kt`, `RkrApplication.kt`, perubahan `AppViewModel.kt` dan AndroidManifest.xml) dan dicatat selesai, tetapi tidak terpasang di proyek; zip ini memasangnya, disesuaikan dengan perubahan v2.2.102 sampai v2.2.104.
+### Diubah
+- `AppViewModel` mengambil objek-objek itu dari `AppContainer` (`(app as? RkrApplication)?.container ?: AppContainer(app)`), bukan membuatnya sendiri. Akibat yang disengaja: `LocalStorage` kini satu per proses, tidak dibuat ulang tiap `AppViewModel` baru. Perilaku lain tidak berubah.
+
+### Dokumen
+- Dokumen v2.2.92 yang juga belum terpasang disertakan: `docs/audit/audit-multi-bahasa-02des2026.md`, baris di `docs/audit/README.md`, dan teks K-22 di `docs/KEPUTUSAN.md` (kini sampai langkah 8).
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.104] - 2026-12-04
+### Diubah
+- Prinsip DIP, perilaku tidak berubah (langkah ketujuh): `BootReceiver` dan `DraftSuggestionCheckReceiver` tidak lagi membuka dan mendekode `tasks.json`, `suggestions.json`, dan `drafts.json` sendiri; keduanya meminta daftar data lewat antarmuka `BackgroundDataReader`. Aturan keputusan receiver (tugas mana yang dipasang ulang, saran mana yang layak diberi notifikasi) dipindah ke fungsi murni di `notification/ReceiverRules.kt`. Isi aturan, urutan pengecekan, dan penanganan berkas rusak sama seperti sebelumnya.
+### Ditambahkan
+- `data/db/BackgroundDataReader.kt` (antarmuka dan `FileBackgroundDataReader`) dan `notification/ReceiverRules.kt`.
+- Tes `BackgroundDataReaderTest` (3 tes; memastikan nama berkas sama dengan yang ditulis `LocalStorage`) dan `ReceiverRulesTest` (7 tes; aturan pemasangan ulang pengingat dan kelayakan saran draf).
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.103] - 2026-12-04
+### Diubah
+- Prinsip DIP, perilaku tidak berubah (langkah keenam): `AppRepository` kini bergantung pada antarmuka `LocalDataSource` (53 anggota), bukan pada kelas `LocalStorage`. `LocalStorage` mengimplementasikannya; isi fungsinya tidak berubah, hanya `override` ditambahkan. Nilai bawaan `persist = true` pada `updateChatMessage` pindah ke antarmuka (Kotlin melarang nilai bawaan pada `override`); pemanggil tidak terpengaruh.
+### Ditambahkan
+- `data/db/LocalDataSource.kt`.
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.102] - 2026-12-04
+### Diubah
+- Prinsip DIP, perilaku tidak berubah (langkah kelima): sesi login kini lewat antarmuka `AuthSession` (`currentUser`, `signInWithGoogle`, `signOut`), diimplementasikan oleh `SupabaseAuthSession`. `SyncManager`, `AccountSyncController`, `AiProxyClient`, dan `AiEngine` tidak lagi membaca object `SupabaseAuthManager` secara langsung. `SyncManager` juga menerima klien Supabase lewat fungsi (`remote`), sehingga tidak ada lagi acuan ke `SupabaseAuthManager` di dalamnya.
+- `AuthUser` dipindah dari anggota bersarang `SupabaseAuthManager` menjadi tipe tingkat atas di paket `auth`; `JadwalScreen`, `SettingsScreen`, dan `AppViewModel` memakai tipe baru itu.
+### Ditambahkan
+- `auth/AuthSession.kt` (antarmuka dan `AuthUser`) dan `auth/SupabaseAuthSession.kt` (implementasi yang hanya meneruskan panggilan dan tidak menyentuh `SupabaseAuthManager` saat dibuat, sehingga perbaikan startup v2.2.94 tetap berlaku).
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.101] - 2026-12-03
+### Diubah
+- Prinsip ISP, perilaku tidak berubah (langkah ketujuh dan terakhir): `ChapterDetailScreen` tidak lagi menerima `AppViewModel`. Layar ini kini menerima satu paket `ChapterDetailUi` yang berisi Bab aktif, daftar Materi, dan satu paket per tab (`MateriActions`, aksi simpan Catatan, `RingkasanUi`, `MindMapUi`, `FlashcardUi`, `DiskusiUi`). Paket dirakit di `MainActivity` (rute `chapter/{id}`), sekali per ViewModel. Dengan ini tidak ada lagi layar atau tab di `ui/` yang menerima `AppViewModel`.
+
+## [2.2.100] - 2026-12-03
+### Diubah
+- Prinsip ISP, perilaku tidak berubah (langkah kedua untuk `WorkspaceListScreen`): bagian dasbor dan Jadwal kini lewat paket `BerandaDashboardUi` (lima aliran state dan empat aksi), dan bagian pembuatan Draft lewat `BerandaDraftUi` (satu aliran state dan empat aksi). Keduanya dirakit di `MainActivity`. `WorkspaceListScreen` tidak lagi menerima `AppViewModel`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.99] - 2026-12-03
+### Diubah
+- Prinsip ISP, perilaku tidak berubah (langkah pertama dari dua untuk `WorkspaceListScreen`): bagian daftar Ruang Kerja kini lewat paket `DaftarRuangKerjaUi` (empat aliran state dan tujuh aksi) beserta `WorkspaceMenuActions` (lima aksi menu kartu), yang dirakit di `MainActivity`. `WorkspaceCardGrid`, `WorkspaceCard`, dan `workspaceMenuActions` hanya menerima `WorkspaceMenuActions`. Layar masih menerima `AppViewModel` untuk dasbor, Jadwal, dan Draft; bagian itu menyusul di versi berikutnya.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.98] - 2026-12-03
+### Diubah
+- Prinsip ISP, perilaku tidak berubah: `WorkspaceDetailScreen` tidak lagi menerima `AppViewModel`, melainkan paket `DaftarBabUi` (lima aliran state dan delapan aksi daftar Bab) beserta `BabMenuActions` (tiga aksi menu kartu) yang dirakit di `MainActivity`. `ChapterCardGrid` dan `ChapterRow` hanya menerima `BabMenuActions`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.97] - 2026-12-03
+### Diubah
+- Prinsip ISP, perilaku tidak berubah: `TabMindMap` tidak lagi menerima `AppViewModel`, melainkan paket `MindMapUi` (tiga aliran state dan dua belas aksi) yang dirakit di `ChapterDetailScreen`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.96] - 2026-12-02
+### Diubah
+- Prinsip ISP, perilaku tidak berubah: `JadwalScreen` tidak lagi menerima `AppViewModel`, melainkan dua paket kecil, `JadwalAgenda` (satu aliran state dan tiga aksi) dan `JadwalTugas` (empat aliran state dan tujuh aksi), yang dirakit di `MainActivity`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.95] - 2026-12-02
+### Diubah
+- Prinsip ISP, perilaku tidak berubah: `TabMateri` tidak lagi menerima `AppViewModel`, melainkan paket `MateriActions` (enam aksi) yang dirakit di `ChapterDetailScreen`; `NotebookEditorScreen` menerima paket `EditorUi` (aliran target editor dan tiga aksi) yang dirakit di `MainActivity`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.94] - 2026-12-02
+### Diperbaiki
+- Startup lambat: `AccountSyncController` tidak lagi menginisialisasi `SupabaseAuthManager` (pembuatan klien Supabase dan pemuatan `kotlin-reflect`) di main thread saat `AppViewModel` dibuat; status login kini disalin ke flow lokal oleh coroutine di thread latar. Bukti: berkas `rkr-diagnostik-20261201-235659.txt`.
+
+Rincian: [perbaikan startup Supabase](docs/audit/perbaikan-startup-supabase-02des2026.md).
+
+## [2.2.93] - 2026-12-02
+### Diubah
+- Prinsip ISP dan DIP, perilaku tidak berubah: `SettingsScreen` tidak lagi menerima `AppViewModel`. Tiap grup menerima paket kecil berisi state dan aksinya (`SettingsTampilan`, `SettingsNotifikasi`, `SettingsAkun`, `SettingsData`), dan grup Lanjutan memakai antarmuka `AiSettings`, bukan `AiEngine` konkret. Perakitan dilakukan di `MainActivity`.
+
+Rincian: [perbaikan SOLID/ISP](docs/audit/perbaikan-solid-isp-30nov2026.md).
+
+## [2.2.92] - 2026-12-02
+### Diubah
+- Prinsip DIP, perilaku tidak berubah: `AppViewModel` tidak lagi membuat `LocalStorage`, `AppRepository`, `AiEngine`, `SyncManager`, `JinaExtractor`, dan `SharedPreferences` sendiri; semuanya diambil dari composition root `AppContainer`.
+- `AndroidManifest.xml`: `<application>` memakai `android:name=".RkrApplication"`.
+### Ditambahkan
+- `AppContainer` (anggota `lazy`: `prefs`, `syncMeta`, `repository`, `ai`, `webExtractor`, `cloudSync`) dan `RkrApplication` sebagai pemiliknya (satu per proses).
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.91] - 2026-12-02
+### Diubah
+- Prinsip DIP, perilaku tidak berubah: enam controller AI (`ChapterDetailController`, `ChapterGenerationController`, `DiskusiController`, `FlashcardController`, `MaterialController`, `MindMapController`) tidak lagi bergantung pada kelas konkret `AiEngine`, melainkan pada antarmuka peran yang dipakainya.
+- `AccountSyncController` bergantung pada antarmuka `CloudSync`, bukan `SyncManager`; `SyncManager` bergantung pada `SyncLocalStore` dan `SyncMetaStore` (antarmuka), bukan `AppRepository` dan kelas konkret.
+- `SyncResult` dipindahkan dari anggota bersarang `SyncManager` menjadi kelas tingkat atas di paket `data.sync`.
+- `SyncMetaStore` menjadi antarmuka; implementasi berbasis berkas bernama `FileSyncMetaStore`.
+### Ditambahkan
+- `network/AiRoles.kt`: `AiSummarizer`, `AiChapterGenerator`, `AiChatService`, `AiEmbedder`, `AiFlashcardGenerator`, `AiMindMapService`, `AiTextActions`, `AiSettings` (diimplementasikan `AiEngine`).
+- `data/sync/CloudSync.kt`: `CloudSync`, `SyncLocalStore` (diimplementasikan `AppRepository`), dan `SyncResult`.
+- `FlashcardControllerTest` (6 tes) dengan penyimpanan dan penghasil flashcard palsu.
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.90] - 2026-12-01
+### Diubah
+- Prinsip DIP, perilaku tidak berubah: 12 controller (`WorkspaceController`, `ChapterController`, `ChapterDetailController`, `DiskusiController`, `DraftSuggestionController`, `ExportController`, `FlashcardController`, `MaterialController`, `MindMapController`, `ScheduleController`, `SearchController`, `TaskController`) tidak lagi bergantung pada kelas konkret `AppRepository`, melainkan pada antarmuka peran yang dipakainya saja.
+- `AppRepository` mengimplementasikan seluruh antarmuka peran; `AppViewModel` tetap membuat satu `AppRepository` dan meneruskannya ke controller.
+### Ditambahkan
+- `data/RepositoryRoles.kt`: `DataReadiness`, `WorkspaceStore`, `ChapterStore`, `MaterialStore`, `ChunkStore`, `ChatStore`, `ScheduleStore`, `TaskStore`, `DraftStore`, `FlashcardStore`.
+- `ScheduleControllerTest` (3 tes) yang memakai implementasi palsu `ScheduleStore`, tanpa `LocalStorage`.
+
+Rincian: [DIP lapis data](docs/audit/dip-lapis-data-30nov2026.md).
+
+## [2.2.89] - 2026-11-30
 ### Diubah
 - Empat `OkHttpClient` terpisah disatukan di `HttpClients` (turunan satu klien dasar; connection pool dan dispatcher dibagi, batas waktu tiap klien tetap sama). `AiProxyClient`, `GeminiDirectBackend`, `OpenAiCompatibleService`, dan `JinaExtractor` menerima `OkHttpClient` lewat konstruktor sehingga dapat diuji tanpa jaringan.
 - Sebelas instance `Json { ignoreUnknownKeys = true }` disatukan menjadi `AppJson` (`util/AppJson.kt`); cadangan saat ganti akun memakai `AppJsonPretty`.

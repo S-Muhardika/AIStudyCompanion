@@ -6,9 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.Draft
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.draftDisplayTitle
 import com.ruangkerja.companion.data.db.Workspace
@@ -116,7 +114,7 @@ fun FavoritScreen(
         if (totalFav == 0) {
             Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.FavoriteBorder, null, tint = AppTextDim, modifier = Modifier.size(40.dp))
+                    RkrIllustrationImage(RkrIllustration.EmptyFavorite)
                     Spacer(Modifier.height(10.dp))
                     Text(
                         "Belum ada favorit. Ketuk ikon hati di Ruang Kerja, Bab, Materi, Tugas, atau Draft buat nandain di sini.",
@@ -135,7 +133,7 @@ fun FavoritScreen(
                     item(key = "card-ws") {
                         FavoriteGroupCard(favWorkspaces) { ws ->
                             FavoriteRow(
-                                icon = Icons.Outlined.FolderOpen,
+                                icon = RkrIcon.Folder.vector(),
                                 title = ws.name,
                                 subtitle = ws.description.ifBlank { null },
                                 favorited = true,
@@ -150,7 +148,7 @@ fun FavoritScreen(
                     item(key = "card-ch") {
                         FavoriteGroupCard(favChapters) { ch ->
                             FavoriteRow(
-                                icon = Icons.Outlined.MenuBook,
+                                icon = RkrIcon.BookOpen.vector(),
                                 title = ch.name.ifBlank { "(Tanpa Judul Bab)" },
                                 subtitle = wsById[ch.workspaceId]?.name,
                                 favorited = true,
@@ -167,7 +165,7 @@ fun FavoritScreen(
                             val chapter = chById[m.chapterId]
                             val wsName = chapter?.let { wsById[it.workspaceId]?.name }
                             FavoriteRow(
-                                icon = Icons.Outlined.Description,
+                                icon = RkrIcon.ContentMateri.vector(),
                                 title = m.title.ifBlank { "(Tanpa Judul Materi)" },
                                 subtitle = listOfNotNull(chapter?.name, wsName).joinToString(" · ").ifBlank { null },
                                 favorited = true,
@@ -183,7 +181,7 @@ fun FavoritScreen(
                     item(key = "card-task") {
                         FavoriteGroupCard(favTasks) { t ->
                             FavoriteRow(
-                                icon = Icons.Outlined.TaskAlt,
+                                icon = RkrIcon.TodoList.vector(),
                                 title = t.title,
                                 subtitle = if (t.deadline.isNotBlank()) "Tenggat: ${t.deadline}" else null,
                                 favorited = true,
@@ -199,7 +197,7 @@ fun FavoritScreen(
                     item(key = "card-draft") {
                         FavoriteGroupCard(favDrafts) { d ->
                             FavoriteRow(
-                                icon = Icons.Outlined.EditNote,
+                                icon = RkrIcon.Draft.vector(),
                                 title = draftDisplayTitle(d),
                                 subtitle = null,
                                 favorited = true,
@@ -249,7 +247,7 @@ private fun FavoriteRow(
         // jelas beda dari ikon biasa, konsisten sama makna universal ikon hati ke-isi.
         IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
             Icon(
-                if (favorited) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                RkrIcon.Favorite.vector(),
                 if (favorited) "Hapus dari Favorit" else "Tandai Favorit",
                 tint = if (favorited) Danger else AppTextMuted,
                 modifier = Modifier.size(18.dp)

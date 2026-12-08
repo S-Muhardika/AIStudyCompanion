@@ -2,6 +2,7 @@ package com.ruangkerja.companion.data
 
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.data.sync.SyncEntity
+import com.ruangkerja.companion.data.sync.SyncLocalStore
 import com.ruangkerja.companion.data.sync.SyncMetaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -37,28 +38,34 @@ import com.ruangkerja.companion.util.AppJsonPretty
 // dijelasin di komentar masing-masing fungsi di bawah.
 // ─────────────────────────────────────────────────────────────────────────
 
-class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMetaStore) {
-    fun isReady(): Flow<Boolean> = db.isReady
+// [UBAH, 4 Des — audit SOLID DIP, langkah 6] `db` bertipe antarmuka LocalDataSource, bukan kelas LocalStorage.
+class AppRepository(private val db: LocalDataSource, private val syncMeta: SyncMetaStore) :
+    DataReadiness, WorkspaceStore, ChapterStore, MaterialStore, ChunkStore, ChatStore,
+    ScheduleStore, TaskStore, DraftStore, FlashcardStore, SyncLocalStore {
+    override fun isReady(): Flow<Boolean> = db.isReady
+
+    /** Kegagalan menulis ke penyimpanan perangkat (disk penuh dan sejenisnya); diteruskan dari penyimpanan lokal. */
+    val writeFailures: Flow<WriteFailure> get() = db.writeFailures
 
     // [BARU, optimasi startup] Beda dari isReady() di atas (yang cuma nunggu data "inti" biar
     // Beranda cepet muncul) — ini nunggu SEMUA data lokal kebaca, termasuk flashcard & chunks.
     // Dipakai SyncManager SEBELUM push, karena sync perlu liat data lengkap, bukan cuma yang
     // "inti" (lihat LocalStorage.readyHeavy()/awaitFullyLoaded()).
-    suspend fun awaitFullyReady() = db.awaitFullyLoaded()
+    override suspend fun awaitFullyReady() = db.awaitFullyLoaded()
 
     // Ekspor — snapshot semua data lintas workspace
-    fun allWorkspacesOnce() = db.allWorkspacesOnce()
-    fun allChaptersOnce() = db.allChaptersOnce()
-    fun allMaterialsOnce() = db.allMaterialsOnce()
-    fun allTasksOnce() = db.allTasksOnce()
-    fun allFlashcardSetsOnce() = db.allFlashcardSetsOnce()
+    override fun allWorkspacesOnce() = db.allWorkspacesOnce()
+    override fun allChaptersOnce() = db.allChaptersOnce()
+    override fun allMaterialsOnce() = db.allMaterialsOnce()
+    override fun allTasksOnce() = db.allTasksOnce()
+    override fun allFlashcardSetsOnce() = db.allFlashcardSetsOnce()
 
     // ── Workspace ───────────────────────────────────────────────────────
-    fun workspaces(): Flow<List<Workspace>> = db.workspacesFlow()
+    override fun workspaces(): Flow<List<Workspace>> = db.workspacesFlow()
 
-    suspend fun insertWorkspace(w: Workspace) = db.insertWorkspace(w.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun insertWorkspace(w: Workspace) = db.insertWorkspace(w.copy(updatedAt = System.currentTimeMillis()))
 
-    suspend fun deleteWorkspace(id: String) {
+    override suspend fun deleteWorkspace(id: String) {
         // Kumpulin dulu SEMUA yang bakal ke-cascade lokal (chapter, material, flashcard set-nya)
         // SEBELUM db.deleteWorkspace beneran mecahnya — biar semuanya kebagian tombstone
         // masing-masing, bukan cuma workspace-nya doang. ON DELETE CASCADE di schema.sql TIDAK
@@ -85,23 +92,23 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
 
     // [FIX, 27 Nov] `favorited` LOKAL-SAJA (gak ada di server) — dulu ke-reset ke false tiap pull.
     // insertWorkspace lokal udah upsert-by-id.
-    suspend fun applyRemoteUpsertWorkspace(w: Workspace) {
+    override suspend fun applyRemoteUpsertWorkspace(w: Workspace) {
         val local = db.workspacesFlow().first().firstOrNull { it.id == w.id }
         db.insertWorkspace(if (local != null) w.copy(favorited = local.favorited) else w)
     }
-    suspend fun applyRemoteDeleteWorkspace(id: String) = db.deleteWorkspace(id)
+    override suspend fun applyRemoteDeleteWorkspace(id: String) = db.deleteWorkspace(id)
 
     // ── Chapter ─────────────────────────────────────────────────────────
-    fun chapters(wsId: String): Flow<List<Chapter>> = db.chaptersFlow(wsId)
+    override fun chapters(wsId: String): Flow<List<Chapter>> = db.chaptersFlow(wsId)
     // [BARU, 18 Nov — fitur "Favorit"]
-    fun allChaptersFlow(): Flow<List<Chapter>> = db.allChaptersFlow()
-    suspend fun chapter(id: String): Chapter? = db.chapter(id)
-    suspend fun chapterCount(wsId: String): Int = db.chapterCount(wsId)
+    override fun allChaptersFlow(): Flow<List<Chapter>> = db.allChaptersFlow()
+    override suspend fun chapter(id: String): Chapter? = db.chapter(id)
+    override suspend fun chapterCount(wsId: String): Int = db.chapterCount(wsId)
 
-    suspend fun insertChapter(c: Chapter) = db.insertChapter(c.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun updateChapter(c: Chapter) = db.updateChapter(c.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun insertChapter(c: Chapter) = db.insertChapter(c.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun updateChapter(c: Chapter) = db.updateChapter(c.copy(updatedAt = System.currentTimeMillis()))
 
-    suspend fun deleteChapter(id: String) {
+    override suspend fun deleteChapter(id: String) {
         val materialIds = db.materialsFlow(id).first().map { it.id }
         db.deleteChapter(id)
         syncMeta.recordTombstone(SyncEntity.CHAPTER, id)
@@ -114,21 +121,21 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // kalau id-nya belum ada sama sekali di list, yang justru kasus paling umum pas nge-pull
     // chapter BARU dari device lain).
     // [FIX, 27 Nov] `favorited` lokal-saja dipertahankan (lihat applyRemoteUpsertWorkspace).
-    suspend fun applyRemoteUpsertChapter(c: Chapter) {
+    override suspend fun applyRemoteUpsertChapter(c: Chapter) {
         val local = db.chapter(c.id)
         db.insertChapter(if (local != null) c.copy(favorited = local.favorited) else c)
     }
-    suspend fun applyRemoteDeleteChapter(id: String) = db.deleteChapter(id)
+    override suspend fun applyRemoteDeleteChapter(id: String) = db.deleteChapter(id)
 
     // ── Material ────────────────────────────────────────────────────────
-    fun materials(chId: String): Flow<List<Material>> = db.materialsFlow(chId)
-    suspend fun materialsOnce(chId: String): List<Material> = db.materialsOnce(chId)
+    override fun materials(chId: String): Flow<List<Material>> = db.materialsFlow(chId)
+    override suspend fun materialsOnce(chId: String): List<Material> = db.materialsOnce(chId)
     // [BARU, 18 Nov — "Materi Terbaru" di Beranda]
-    fun allMaterialsFlow(): Flow<List<Material>> = db.allMaterialsFlow()
+    override fun allMaterialsFlow(): Flow<List<Material>> = db.allMaterialsFlow()
 
-    suspend fun insertMaterial(m: Material) = db.insertMaterial(m.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun updateMaterial(m: Material) = db.updateMaterial(m.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteMaterial(id: String) {
+    override suspend fun insertMaterial(m: Material) = db.insertMaterial(m.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun updateMaterial(m: Material) = db.updateMaterial(m.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun deleteMaterial(id: String) {
         db.deleteMaterial(id)
         syncMeta.recordTombstone(SyncEntity.MATERIAL, id)
     }
@@ -137,45 +144,45 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // append POLOS tanpa cek id (lihat LocalStorage.kt), bakal bikin baris DOBEL kalau materialnya
     // udah ada lokal dan ke-pull ulang lagi. updateMaterial lokal yang justru upsert-by-id benar.
     // [FIX, 27 Nov] `favorited` lokal-saja dipertahankan (lihat applyRemoteUpsertWorkspace).
-    suspend fun applyRemoteUpsertMaterial(m: Material) {
+    override suspend fun applyRemoteUpsertMaterial(m: Material) {
         val local = db.allMaterialsOnce().firstOrNull { it.id == m.id }
         db.updateMaterial(if (local != null) m.copy(favorited = local.favorited) else m)
     }
-    suspend fun applyRemoteDeleteMaterial(id: String) = db.deleteMaterial(id)
+    override suspend fun applyRemoteDeleteMaterial(id: String) = db.deleteMaterial(id)
 
     // [BARU] Chunk materi buat RAG (Diskusi grounded) — TIDAK disinkronkan, lihat schema.sql
     // poin 6 (data turunan, bisa di-generate ulang dari Material kapan aja).
-    fun chunksForChapter(chId: String): List<MaterialChunk> = db.chunksForChapter(chId)
-    suspend fun replaceChunksForMaterial(materialId: String, chunks: List<MaterialChunk>) = db.replaceChunksForMaterial(materialId, chunks)
+    override fun chunksForChapter(chId: String): List<MaterialChunk> = db.chunksForChapter(chId)
+    override suspend fun replaceChunksForMaterial(materialId: String, chunks: List<MaterialChunk>) = db.replaceChunksForMaterial(materialId, chunks)
 
     // ── Diskusi — histori multi-thread (BARU, 13 Nov) ─────────────────────
     // Sama seperti Chunk di atas: TIDAK disinkronkan (tidak ada syncMeta.touchXxx di sini sama
     // sekali) — murni lokal per device, lihat catatan lengkap di Entities.kt ChatThread/ChatMsg.
-    fun chatThreads(chId: String): Flow<List<ChatThread>> = db.chatThreadsFlow(chId)
-    suspend fun chatThreadsOnce(chId: String): List<ChatThread> = db.chatThreadsOnce(chId)
-    suspend fun insertChatThread(t: ChatThread) = db.insertChatThread(t)
-    suspend fun touchChatThread(id: String, updatedAt: Long) = db.touchChatThread(id, updatedAt)
-    suspend fun deleteChatThread(id: String) = db.deleteChatThread(id)
-    fun chatMessages(threadId: String): Flow<List<ChatMsg>> = db.chatMessagesFlow(threadId)
-    suspend fun chatMessagesOnce(threadId: String): List<ChatMsg> = db.chatMessagesOnce(threadId)
-    suspend fun insertChatMessage(m: ChatMsg) = db.insertChatMessage(m)
+    override fun chatThreads(chId: String): Flow<List<ChatThread>> = db.chatThreadsFlow(chId)
+    override suspend fun chatThreadsOnce(chId: String): List<ChatThread> = db.chatThreadsOnce(chId)
+    override suspend fun insertChatThread(t: ChatThread) = db.insertChatThread(t)
+    override suspend fun touchChatThread(id: String, updatedAt: Long) = db.touchChatThread(id, updatedAt)
+    override suspend fun deleteChatThread(id: String) = db.deleteChatThread(id)
+    override fun chatMessages(threadId: String): Flow<List<ChatMsg>> = db.chatMessagesFlow(threadId)
+    override suspend fun chatMessagesOnce(threadId: String): List<ChatMsg> = db.chatMessagesOnce(threadId)
+    override suspend fun insertChatMessage(m: ChatMsg) = db.insertChatMessage(m)
     // [BARU, 14-15 Nov — streaming native Diskusi] lihat catatan lengkap di LocalStorage.updateChatMessage.
-    suspend fun updateChatMessage(m: ChatMsg, persist: Boolean = true) = db.updateChatMessage(m, persist)
+    override suspend fun updateChatMessage(m: ChatMsg, persist: Boolean) = db.updateChatMessage(m, persist)
 
     // ── ScheduleEntry — "Jadwal Hari Ini" (BARU, 16 Nov — redesain Beranda) ───────────────
     // Sama seperti ChatThread di atas: TIDAK disinkronkan (tidak ada syncMeta.recordTombstone
     // di sini sama sekali) — murni lokal per device, lihat catatan lengkap di Entities.kt.
-    fun scheduleEntries(): Flow<List<ScheduleEntry>> = db.scheduleEntriesFlow()
-    suspend fun insertScheduleEntry(s: ScheduleEntry) = db.insertScheduleEntry(s.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun updateScheduleEntry(s: ScheduleEntry) = db.updateScheduleEntry(s.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteScheduleEntry(id: String) = db.deleteScheduleEntry(id)
+    override fun scheduleEntries(): Flow<List<ScheduleEntry>> = db.scheduleEntriesFlow()
+    override suspend fun insertScheduleEntry(s: ScheduleEntry) = db.insertScheduleEntry(s.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun updateScheduleEntry(s: ScheduleEntry) = db.updateScheduleEntry(s.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun deleteScheduleEntry(id: String) = db.deleteScheduleEntry(id)
 
     // ── Task ────────────────────────────────────────────────────────────
-    fun tasks(): Flow<List<Task>> = db.tasksFlow()
+    override fun tasks(): Flow<List<Task>> = db.tasksFlow()
 
-    suspend fun insertTask(t: Task) = db.insertTask(t.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun updateTask(t: Task) = db.updateTask(t.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteTask(id: String) {
+    override suspend fun insertTask(t: Task) = db.insertTask(t.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun updateTask(t: Task) = db.updateTask(t.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun deleteTask(id: String) {
         db.deleteTask(id)
         syncMeta.recordTombstone(SyncEntity.TASK, id)
     }
@@ -184,13 +191,13 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // = append polos bisa dobel; update = no-op diam-diam kalau id belum ada) — jadi keberadaannya
     // dicek manual di sini dulu. Di sinilah JUGA calendarEventId LOKAL device ini dipertahankan
     // (RemoteTask di SyncModels.kt memang sengaja nggak pernah bawa field ini).
-    suspend fun applyRemoteUpsertTask(remote: Task) {
+    override suspend fun applyRemoteUpsertTask(remote: Task) {
         val existing = db.tasksFlow().first().find { it.id == remote.id }
         // [FIX, 27 Nov] `favorited` lokal-saja juga dipertahankan (bareng calendarEventId).
         val merged = remote.copy(calendarEventId = existing?.calendarEventId, favorited = existing?.favorited ?: false)
         if (existing != null) db.updateTask(merged) else db.insertTask(merged)
     }
-    suspend fun applyRemoteDeleteTask(id: String) = db.deleteTask(id)
+    override suspend fun applyRemoteDeleteTask(id: String) = db.deleteTask(id)
 
     // [FIX] Perbaikan data lokal buat task yang workspaceId-nya nunjuk ke workspace yang UDAH
     // GAK ADA (dihapus lokal SEBELUM deleteWorkspace() punya fix unlink-nya, ATAU dari sebelum
@@ -200,17 +207,17 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // udah salah dari awal, BUKAN "user baru saja mengedit sesuatu", jadi updatedAt ASLI-nya
     // dipertahankan apa adanya (gak di-stempel ulang), biar gak keliru menang di perbandingan LWW
     // padahal isinya cuma dibenerin link-nya doang.
-    suspend fun unlinkDanglingTaskWorkspaceRefs() {
+    override suspend fun unlinkDanglingTaskWorkspaceRefs() {
         val validWorkspaceIds = db.allWorkspacesOnce().map { it.id }.toSet()
         val dangling = db.allTasksOnce().filter { it.workspaceId != null && it.workspaceId !in validWorkspaceIds }
         for (t in dangling) db.updateTask(t.copy(workspaceId = null))
     }
 
     // ── Draft ───────────────────────────────────────────────────────────
-    fun drafts(): Flow<List<Draft>> = db.draftsFlow()
+    override fun drafts(): Flow<List<Draft>> = db.draftsFlow()
 
-    suspend fun insertDraft(d: Draft) = db.insertDraft(d.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun updateDraft(d: Draft) = db.updateDraft(d.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun insertDraft(d: Draft) = db.insertDraft(d.copy(updatedAt = System.currentTimeMillis()))
+    override suspend fun updateDraft(d: Draft) = db.updateDraft(d.copy(updatedAt = System.currentTimeMillis()))
     // [FIX, 16 Okt — temuan audit notifikasi #2] Dulu DraftSuggestion (entri histori Notification
     // Center + pemicu notifikasi harian ~19:00, lihat notification/DraftSuggestionCheckReceiver.kt)
     // gak ikut kehapus pas draft sumbernya kehapus — baik lewat hapus manual (deleteDraft ini) MAUPUN
@@ -223,7 +230,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // (kalau pernah cocok ke beberapa workspace beda di waktu beda — lihat suggestionId di
     // AppViewModel, kuncinya draftId+workspaceId) makanya di-filter semua yang draftId-nya cocok,
     // bukan cuma hapus satu id.
-    suspend fun deleteDraft(id: String) {
+    override suspend fun deleteDraft(id: String) {
         db.suggestionsFlow().first().filter { it.draftId == id }.forEach { db.deleteSuggestion(it.id) }
         db.deleteDraft(id)
         syncMeta.recordTombstone(SyncEntity.DRAFT, id)
@@ -241,7 +248,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // lokal — melindungi baris lama di server (dibikin sebelum kolom title ada, atau di-push app
     // versi lama) dari menghapus judul yang masih ada di HP. Konsekuensi yang diterima: judul yang
     // sengaja dikosongkan di perangkat lain gak ikut merambat ke sini.
-    suspend fun applyRemoteUpsertDraft(remote: Draft) {
+    override suspend fun applyRemoteUpsertDraft(remote: Draft) {
         val local = db.draftsFlow().first().firstOrNull { it.id == remote.id }
         if (local == null) {
             db.insertDraft(remote)
@@ -257,7 +264,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
             )
         }
     }
-    suspend fun applyRemoteDeleteDraft(id: String) = db.deleteDraft(id)
+    override suspend fun applyRemoteDeleteDraft(id: String) = db.deleteDraft(id)
 
     // [BARU] Upsert draft yang aman dipakai UI autosave (lihat DraftEditorOverlay di
     // WorkspaceListScreen.kt) — beda dari insertDraft/updateDraft biasa di atas (yang
@@ -267,7 +274,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // baru pertama kali disimpan atau enggak". TETAP stempel updatedAt fresh (beda dari
     // applyRemoteUpsertDraft yang buat SYNC, preserve timestamp remote apa adanya) karena ini
     // genuinely user yang lagi nulis/ngedit.
-    suspend fun upsertDraft(d: Draft) {
+    override suspend fun upsertDraft(d: Draft) {
         val stamped = d.copy(updatedAt = System.currentTimeMillis())
         val exists = db.draftsFlow().first().any { it.id == d.id }
         if (exists) db.updateDraft(stamped) else db.insertDraft(stamped)
@@ -276,28 +283,28 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
     // [BARU, Fase 2 ekosistem draft] Notification Center — upsertSuggestion niru pola
     // upsertDraft di atas: exists-check by id (stabil, draftId+"_"+workspaceId) biar entri
     // LAMA di-update (bukan bikin baris baru tiap kali status suggestion yang sama berubah).
-    fun suggestions(): Flow<List<DraftSuggestion>> = db.suggestionsFlow()
-    suspend fun upsertSuggestion(s: DraftSuggestion) {
+    override fun suggestions(): Flow<List<DraftSuggestion>> = db.suggestionsFlow()
+    override suspend fun upsertSuggestion(s: DraftSuggestion) {
         val stamped = s.copy(updatedAt = System.currentTimeMillis())
         val exists = db.suggestionsFlow().first().any { it.id == s.id }
         if (exists) db.updateSuggestion(stamped) else db.insertSuggestion(stamped)
     }
-    suspend fun deleteSuggestion(id: String) = db.deleteSuggestion(id)
+    override suspend fun deleteSuggestion(id: String) = db.deleteSuggestion(id)
 
     // ── Flashcard ───────────────────────────────────────────────────────
-    fun flashcards(chId: String): List<FlashcardData> = db.flashcardsOnce(chId)
+    override fun flashcards(chId: String): List<FlashcardData> = db.flashcardsOnce(chId)
 
     // Dipanggil pas flashcard di-generate/diregenerasi user — stempel timestamp FRESH ke
     // bookkeeping sync (FlashcardData/LocalStorage nggak punya field updatedAt sendiri sama
     // sekali — lihat penjelasan lengkap soal ini di SyncModels.kt).
-    suspend fun saveFlashcards(chId: String, cards: List<FlashcardData>) {
+    override suspend fun saveFlashcards(chId: String, cards: List<FlashcardData>) {
         db.saveFlashcards(chId, cards)
         syncMeta.touchFlashcardSet(chId)
     }
 
     // Dipakai SyncManager pas nerapin hasil pull — preserve timestamp DARI SERVER apa adanya
     // (remoteUpdatedAt), BUKAN stempel fresh baru (lihat catatan header file ini).
-    suspend fun applyRemoteUpsertFlashcardSet(chId: String, cards: List<FlashcardData>, remoteUpdatedAt: Long) {
+    override suspend fun applyRemoteUpsertFlashcardSet(chId: String, cards: List<FlashcardData>, remoteUpdatedAt: Long) {
         db.saveFlashcards(chId, cards)
         syncMeta.touchFlashcardSet(chId, remoteUpdatedAt)
     }
@@ -323,7 +330,7 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
      * (BUKAN cache — cache bisa dibersihin sistem kapan aja, ini harus tahan lama). Dipanggil
      * SEBELUM wipeAllLocalDataForAccountSwitch(); kalau ini gagal (lempar exception), pemanggil
      * (SyncManager.switchAccountAndPullFresh) WAJIB berhenti di situ, JANGAN lanjut wipe. */
-    suspend fun writeLocalBackup(filesDir: File, previousAccountEmail: String?): File = withContext(Dispatchers.IO) {
+    override suspend fun writeLocalBackup(filesDir: File, previousAccountEmail: String?): File = withContext(Dispatchers.IO) {
         val bundle = LocalBackupBundle(
             previousAccountEmail = previousAccountEmail,
             workspaces = db.allWorkspacesOnce(),
@@ -344,5 +351,5 @@ class AppRepository(private val db: LocalStorage, private val syncMeta: SyncMeta
      * sebelum ini. TIDAK menyentuh syncMeta sama sekali — itu direset terpisah oleh pemanggil,
      * biar tanggung jawab "hapus data" vs "reset bookkeeping sync" tetap kelihatan sebagai dua
      * langkah yang jelas, bukan nyampur di satu fungsi. */
-    suspend fun wipeAllLocalDataForAccountSwitch() = db.wipeAllLocalData()
+    override suspend fun wipeAllLocalDataForAccountSwitch() { db.wipeAllLocalData() }
 }

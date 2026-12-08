@@ -1,7 +1,7 @@
 package com.ruangkerja.companion.viewmodel
 
 import android.app.Application
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.TaskStore
 import com.ruangkerja.companion.data.db.Task
 import com.ruangkerja.companion.network.DeviceCalendarService
 import com.ruangkerja.companion.network.GoogleCalendarService
@@ -27,16 +27,15 @@ import kotlinx.coroutines.launch
 // Kelas ini `internal` & TANPA blok init — tidak ada coroutine yang jalan di konstruktor
 // (`tasks` hanya `stateIn(WhileSubscribed)`, mulai mengalir saat ada yang mengumpulkan), jadi
 // kelas bug init-order v2.2.63 tidak bisa terulang.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.70]
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 internal class TaskController(
-    private val repo: AppRepository,
+    private val taskStore: TaskStore,
     private val scope: CoroutineScope,
     private val app: Application
 ) {
 
     // ── Tasks ─────────────────────────────────────────────
-    val tasks = repo.tasks().stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tasks = taskStore.tasks().stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _taskError = MutableStateFlow<String?>(null)
     val taskError: StateFlow<String?> = _taskError
@@ -100,14 +99,14 @@ internal class TaskController(
                 _taskError.value = "Tugas disimpan, tapi gagal sinkron ke kalender: ${e.message}"
             }
         }
-        repo.insertTask(task)
+        taskStore.insertTask(task)
         if (task.reminderEnabled) NotificationHelper.scheduleReminder(app, task)
     }
 
     fun toggleTask(t: Task) = scope.launch {
         val newStatus = when (t.status) { 0 -> 1; 1 -> 2; else -> 0 }
         val updated = t.copy(status = newStatus)
-        repo.updateTask(updated)
+        taskStore.updateTask(updated)
         if (newStatus == 2) NotificationHelper.cancelReminder(app, t.id)
         else if (updated.reminderEnabled) NotificationHelper.scheduleReminder(app, updated)
     }
@@ -128,7 +127,7 @@ internal class TaskController(
                 try { DeviceCalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
             }
         }
-        repo.deleteTask(id)
+        taskStore.deleteTask(id)
     }
 
     /** Toggle sinkron kalender buat tugas yang udah ada. Kalau googleAccessToken ada, sinkron
@@ -142,16 +141,16 @@ internal class TaskController(
             } else if (t.calendarEventId != null) {
                 try { DeviceCalendarService.deleteTask(app, t.calendarEventId) } catch (_: Exception) {}
             }
-            repo.updateTask(t.copy(calendarEventId = null, googleCalendarEventId = null))
+            taskStore.updateTask(t.copy(calendarEventId = null, googleCalendarEventId = null))
         } else {
             if (t.deadline.isBlank()) { _taskError.value = "Tugas ini belum punya deadline."; return@launch }
             try {
                 if (googleAccessToken != null) {
                     val eventId = GoogleCalendarService.addTask(googleAccessToken, t.title, t.description, t.deadline)
-                    repo.updateTask(t.copy(googleCalendarEventId = eventId))
+                    taskStore.updateTask(t.copy(googleCalendarEventId = eventId))
                 } else {
                     val eventId = DeviceCalendarService.addTask(app, t.title, t.description, t.deadline)
-                    repo.updateTask(t.copy(calendarEventId = eventId))
+                    taskStore.updateTask(t.copy(calendarEventId = eventId))
                 }
             } catch (e: Exception) { _taskError.value = "Gagal sinkron ke kalender: ${e.message}" }
         }
@@ -161,15 +160,15 @@ internal class TaskController(
     fun toggleReminder(t: Task) = scope.launch {
         if (t.reminderEnabled) {
             NotificationHelper.cancelReminder(app, t.id)
-            repo.updateTask(t.copy(reminderEnabled = false))
+            taskStore.updateTask(t.copy(reminderEnabled = false))
         } else {
             if (t.deadline.isBlank()) { _taskError.value = "Tugas ini belum punya deadline."; return@launch }
             val updated = t.copy(reminderEnabled = true)
-            repo.updateTask(updated)
+            taskStore.updateTask(updated)
             NotificationHelper.scheduleReminder(app, updated)
         }
     }
 
     // ── Favorit (tanda favorit tugas; layar Favorit yang memfilter `tasks` — lihat catatan di AppViewModel) ──
-    fun toggleFavoriteTask(t: Task) = scope.launch { repo.updateTask(t.copy(favorited = !t.favorited)) }
+    fun toggleFavoriteTask(t: Task) = scope.launch { taskStore.updateTask(t.copy(favorited = !t.favorited)) }
 }

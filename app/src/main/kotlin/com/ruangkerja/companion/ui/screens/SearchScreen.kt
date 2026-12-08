@@ -5,10 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.viewmodel.SearchResult
 import kotlinx.coroutines.delay
@@ -63,7 +60,7 @@ fun SearchOverlay(
                     Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
                 ) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Tutup", tint = AppText) }
+                    IconButton(onClick = onDismiss) { Icon(RkrIcon.Back.vector(), "Tutup", tint = AppText) }
                     AppInput(
                         query, { query = it }, "Cari materi, bab, atau ruang kerja…",
                         modifier = Modifier.weight(1f).focusRequester(focusRequester)
@@ -71,8 +68,8 @@ fun SearchOverlay(
                 }
 
                 when {
-                    query.isBlank() -> SearchHint("Ketik untuk mulai mencari", Icons.Outlined.Search, muted = true)
-                    results.isEmpty() -> SearchHint("Tidak ada hasil untuk \"$query\"", Icons.Outlined.SearchOff)
+                    query.isBlank() -> SearchHint("Ketik untuk mulai mencari", RkrIcon.Search.vector(), muted = true)
+                    results.isEmpty() -> SearchHint("Tidak ada hasil untuk \"$query\"", RkrIcon.Search.vector(), illustration = RkrIllustration.EmptySearch)
                     else -> LazyColumn(
                         contentPadding = PaddingValues(Spacing.md, Spacing.sm, Spacing.md, 32.dp),
                         verticalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -91,10 +88,12 @@ fun SearchOverlay(
 }
 
 @Composable
-private fun SearchHint(text: String, icon: ImageVector, muted: Boolean = false) {
+private fun SearchHint(text: String, icon: ImageVector, muted: Boolean = false, illustration: RkrIllustration? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp).emptyEntrance()) {
-            EmptyIconBadge(
+            if (illustration != null) {
+                RkrIllustrationImage(illustration)
+            } else EmptyIconBadge(
                 icon,
                 tint = if (muted) AppTextDim else AppAccent,
                 bg = if (muted) AppBgMuted else AppAccentSoft,
@@ -109,9 +108,9 @@ private fun SearchHint(text: String, icon: ImageVector, muted: Boolean = false) 
 @Composable
 private fun SearchResultRow(r: SearchResult, onClick: () -> Unit) {
     val (icon, label, tint) = when (r.type) {
-        "workspace" -> Triple(Icons.Outlined.FolderOpen, "Ruang Kerja", AppAccent)
-        "chapter"   -> Triple(Icons.Outlined.MenuBook, "Bab", Warn)
-        else        -> Triple(Icons.Outlined.Description, "Materi", Success)
+        "workspace" -> Triple(RkrIcon.Folder.vector(), "Ruang Kerja", AppAccent)
+        "chapter"   -> Triple(RkrIcon.BookOpen.vector(), "Bab", Warn)
+        else        -> Triple(RkrIcon.ContentMateri.vector(), "Materi", Success)
     }
     AppCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {

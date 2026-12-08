@@ -31,8 +31,13 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.ruangkerja.companion.BuildConfig
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.FlowType
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.handleDeeplinks
+import io.github.jan.supabase.auth.providers.Discord
+import io.github.jan.supabase.auth.providers.Facebook
 import io.github.jan.supabase.auth.providers.Google
+import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.providers.builtin.IDToken
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.createSupabaseClient
@@ -44,6 +49,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
 import java.security.SecureRandom
 
 /**
@@ -69,25 +75,29 @@ import java.security.SecureRandom
  */
 object SupabaseAuthManager {
 
-    /** Data sesi minimal yang dibutuhin UI — sengaja BUKAN tipe dari SDK Supabase langsung,
-     * biar kalau ada perubahan API di SDK-nya, dampaknya cuma di file ini.
-     *
-     * [BARU, 27 Okt] `accessToken` — JWT sesi Supabase Auth user ini SAAT INI, dipakai
-     * AiProxyClient buat header "Authorization: Bearer <accessToken>" ke ai-proxy (gantiin
-     * publishable/anon key yang DULU kadang nyasar ke situ — lihat buildRequest() di AiProxyClient.kt).
-     * BUKAN token Google — ini token SUPABASE, diterbitkan Supabase Auth setelah proses login
-     * Google di bawah selesai. auth-kt otomatis refresh token ini sebelum kedaluwarsa (bagian dari
-     * plugin Auth yang di-install di client di bawah) — karena currentUser diturunkan ULANG tiap
-     * sessionStatus berubah (bukan dibaca sekali lalu di-cache), accessToken di sini OTOMATIS ikut
-     * ter-refresh juga, nggak perlu kode tambahan buat itu. */
-    data class AuthUser(val id: String, val email: String?, val accessToken: String)
+    // [UBAH, 4 Des — audit SOLID DIP, langkah 5] `AuthUser` (dulu bersarang di sini) pindah ke AuthSession.kt sebagai tipe
+    // tingkat atas, beserta penjelasan `accessToken` (JWT sesi Supabase, otomatis ikut ter-refresh karena `currentUser`
+    // diturunkan ulang tiap sessionStatus berubah). Pemakai di luar paket auth bergantung pada `AuthSession`, bukan object ini.
 
     val client by lazy {
         createSupabaseClient(
             supabaseUrl = BuildConfig.SUPABASE_URL,
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY
         ) {
-            install(Auth)
+            // [UBAH, 8 Des — v2.2.118, login baru] `scheme` dan `host` = alamat deep link tempat peramban/aplikasi email
+            // mengembalikan pengguna ke aplikasi (OAuth Discord/Facebook, konfirmasi email, atur ulang kata sandi). Harus sama
+            // dengan [AuthLinks], filter intent `AuthCallbackActivity`, dan Redirect URLs di dashboard Supabase.
+            install(Auth) {
+                scheme = AuthLinks.SCHEME
+                host = AuthLinks.HOST
+                // [BARU, 8 Des — v2.2.120, audit pra-rilis] PKCE, bukan alur implicit bawaan. Pada alur implicit, tautan
+                // `com.ruangkerja.companion://login-callback#access_token=...&refresh_token=...` dari aplikasi atau halaman web
+                // MANA PUN diterima begitu saja, sehingga penyerang bisa memasukkan aplikasi ke AKUN PENYERANG (data yang
+                // lalu dibuat korban tersinkron ke akun penyerang). Pada PKCE, tautan hanya membawa `code` yang hanya bisa
+                // ditukar dengan `code_verifier` rahasia yang dibuat perangkat ini saat memulai login, jadi tautan palsu gagal.
+                // Konsekuensi: tautan email (konfirmasi, atur ulang) harus dibuka di HP yang sama dengan yang memintanya.
+                flowType = FlowType.PKCE
+            }
             install(Postgrest)
         }
     }
@@ -192,5 +202,81 @@ object SupabaseAuthManager {
             // Best-effort — auth-kt tetap transisi sessionStatus ke NotAuthenticated di sisi
             // lokal walau request signOut ke server gagal (mis. lagi offline).
         }
+        // [BARU, 8 Des — v2.2.118] Keluar membatalkan permintaan atur ulang kata sandi yang belum selesai.
+        AuthLinkEvents.passwordRecovery.value = false
+    }
+
+    // ═══════════ [BARU, 8 Des — v2.2.118, login baru] Email + kata sandi dan login sosial ═══════════
+    // Semua fungsi mengembalikan Result; pesan galatnya DIRAPIKAN di lapisan atas lewat describeAuthError (pesan mentah
+    // dari server dibawa apa adanya di Throwable.message). `CancellationException` selalu dilempar ulang.
+
+    private inline fun <T> authCall(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(Exception(e.message ?: e::class.simpleName ?: "kesalahan tidak diketahui"))
+    }
+
+    suspend fun signInWithEmail(email: String, password: String): Result<Unit> = authCall {
+        client.auth.signInWith(Email) {
+            this.email = email
+            this.password = password
+        }
+    }
+
+    /** Sesi terbentuk langsung hanya bila "Confirm email" di dashboard MATI; bila aktif, pengguna harus membuka tautan di email. */
+    suspend fun signUpWithEmail(email: String, password: String): Result<SignUpOutcome> = authCall {
+        client.auth.signUpWith(Email) {
+            this.email = email
+            this.password = password
+        }
+        if (client.auth.currentSessionOrNull() != null) SignUpOutcome.SignedIn else SignUpOutcome.ConfirmationRequired
+    }
+
+    /** Tautan di email memakai alamat deep link bawaan (scheme://host dari konfigurasi Auth di atas). */
+    suspend fun sendPasswordReset(email: String): Result<Unit> = authCall {
+        client.auth.resetPasswordForEmail(email = email)
+    }
+
+    suspend fun updatePassword(newPassword: String): Result<Unit> = authCall {
+        client.auth.updateUser {
+            password = newPassword
+        }
+    }
+
+    /**
+     * Membuka peramban sistem ke halaman login penyedia. Fungsi ini kembali begitu peramban terbuka; sesi baru masuk
+     * saat deep link kembali ([handleDeepLink]) dan `currentUser` berubah.
+     */
+    suspend fun signInWithSocial(provider: SocialProvider): Result<Unit> = authCall {
+        when (provider) {
+            SocialProvider.Discord -> client.auth.signInWith(Discord)
+            SocialProvider.Facebook -> client.auth.signInWith(Facebook)
+        }
+    }
+
+    /**
+     * Dipanggil `AuthCallbackActivity` saat deep link kembali ke aplikasi (OAuth, konfirmasi email, atur ulang kata sandi).
+     * SDK membaca token dari tautan dan membentuk sesi; `currentUser` lalu berubah sendiri. Tautan atur ulang kata sandi
+     * ditandai lewat [AuthLinkEvents.passwordRecovery] supaya layar meminta kata sandi baru. WAJIB dipanggil dari thread
+     * latar (object ini membuat klien Supabase saat pertama disentuh; lihat catatan perbaikan startup v2.2.94).
+     */
+    fun handleDeepLink(intent: android.content.Intent, prefs: android.content.SharedPreferences) {
+        val link = intent.dataString
+        if (!AuthLinks.isAuthLink(link)) return
+        // PKCE: tautan atur ulang kata sandi tidak membawa `type=recovery`; dikenali dari jendela waktu yang dibuka saat
+        // pengguna meminta atur ulang di perangkat ini ([RecoveryRequest]). `isRecovery(link)` tetap dipakai sebagai tanda tambahan.
+        val isRecovery = AuthLinks.isRecovery(link) || RecoveryRequest.isOpen(prefs)
+        // Penanda atur ulang kata sandi dinyalakan HANYA setelah SDK berhasil membentuk sesi dari tautan itu. Tautan yang
+        // kedaluwarsa atau sudah dipakai tidak boleh meninggalkan penanda menggantung (nanti memunculkan dialog salah
+        // sasaran pada login biasa).
+        client.handleDeeplinks(
+            intent,
+            onSessionSuccess = {
+                if (isRecovery) { AuthLinkEvents.passwordRecovery.value = true; RecoveryRequest.clear(prefs) }
+            },
+            onError = { }
+        )
     }
 }

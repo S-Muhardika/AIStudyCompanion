@@ -1,6 +1,6 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiChapterGenerator
 import com.ruangkerja.companion.util.extractJsonSpan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,10 +20,9 @@ import com.ruangkerja.companion.util.AppJson
 // saat domain Bab dipecah). `ChapterJson` ikut pindah
 // (hanya dipakai di sini).
 // Kelas ini `internal`, TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.78]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class ChapterGenerationController(
-    private val ai: AiEngine,
+    private val chapterGenerator: AiChapterGenerator,
     private val scope: CoroutineScope,
     private val chapters: ChapterController
 ) {
@@ -52,8 +51,8 @@ internal class ChapterGenerationController(
     }
 
     fun generateChaptersFromTopic(wsId: String, topic: String, count: Int?, onDone: () -> Unit = {}) =
-        generateChapters(wsId, "AI tidak menghasilkan bab apa pun. Coba lagi.", onDone) { ai.chaptersFromTopic(topic, count) }
+        generateChapters(wsId, "AI tidak menghasilkan bab apa pun. Coba lagi.", onDone) { chapterGenerator.chaptersFromTopic(topic, count) }
 
     fun generateChaptersFromText(wsId: String, text: String, onDone: () -> Unit = {}) =
-        generateChapters(wsId, "Tidak ada bab yang terdeteksi dari hasil pemindaian ini.", onDone) { ai.chaptersFromText(text) }
+        generateChapters(wsId, "Tidak ada bab yang terdeteksi dari hasil pemindaian ini.", onDone) { chapterGenerator.chaptersFromText(text) }
 }

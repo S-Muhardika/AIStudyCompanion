@@ -1,6 +1,7 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.WorkspaceStore
 import com.ruangkerja.companion.data.db.Workspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,28 +19,28 @@ import kotlinx.coroutines.launch
 // `deleteDraft`, `upsertDraft` (domain Draft, kebetulan berada di blok yang sama), serta
 // `toggleFavoriteWorkspace` (Favorit) dan `selectWorkspace` (bagian Chapters).
 // Kelas ini `internal`, TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.78]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class WorkspaceController(
-    private val repo: AppRepository,
+    private val workspaceStore: WorkspaceStore,
+    private val chapterStore: ChapterStore,
     private val scope: CoroutineScope,
     private val chapters: ChapterController
 ) {
-    val workspaces: StateFlow<List<Workspace>> = repo.workspaces().stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val workspaces: StateFlow<List<Workspace>> = workspaceStore.workspaces().stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun addWorkspace(name: String, desc: String) = scope.launch {
-        repo.insertWorkspace(Workspace(name = name, description = desc))
+        workspaceStore.insertWorkspace(Workspace(name = name, description = desc))
     }
-    fun deleteWorkspace(id: String) = scope.launch { repo.deleteWorkspace(id) }
+    fun deleteWorkspace(id: String) = scope.launch { workspaceStore.deleteWorkspace(id) }
     /** `insertWorkspace` di LocalStorage sifatnya upsert (replace by id), jadi update generik
      *  (ubah nama/warna) cukup lewat ini — nggak perlu method updateWorkspace terpisah. */
-    fun updateWorkspace(w: Workspace) = scope.launch { repo.insertWorkspace(w) }
-    fun toggleWorkspacePin(w: Workspace) = scope.launch { repo.insertWorkspace(w.copy(pinned = !w.pinned)) }
+    fun updateWorkspace(w: Workspace) = scope.launch { workspaceStore.insertWorkspace(w) }
+    fun toggleWorkspacePin(w: Workspace) = scope.launch { workspaceStore.insertWorkspace(w.copy(pinned = !w.pinned)) }
 
     fun duplicateWorkspace(ws: Workspace) = scope.launch {
         val newWsId = java.util.UUID.randomUUID().toString()
-        repo.insertWorkspace(ws.copy(id = newWsId, name = "${ws.name} (Salinan)", pinned = false, favorited = false, createdAt = System.currentTimeMillis()))
-        val srcChapters = repo.allChaptersOnce().filter { it.workspaceId == ws.id }.sortedBy { it.orderIndex }
+        workspaceStore.insertWorkspace(ws.copy(id = newWsId, name = "${ws.name} (Salinan)", pinned = false, favorited = false, createdAt = System.currentTimeMillis()))
+        val srcChapters = chapterStore.allChaptersOnce().filter { it.workspaceId == ws.id }.sortedBy { it.orderIndex }
         srcChapters.forEachIndexed { idx, ch -> chapters.copyChapterDeep(ch, newWsId, idx, renameSuffix = false) }
     }
 }

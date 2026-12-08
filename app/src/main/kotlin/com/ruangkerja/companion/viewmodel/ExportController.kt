@@ -1,7 +1,11 @@
 package com.ruangkerja.companion.viewmodel
 
 import android.app.Application
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.FlashcardStore
+import com.ruangkerja.companion.data.MaterialStore
+import com.ruangkerja.companion.data.TaskStore
+import com.ruangkerja.companion.data.WorkspaceStore
 import com.ruangkerja.companion.data.db.Chapter
 import com.ruangkerja.companion.data.db.FlashcardData
 import com.ruangkerja.companion.data.db.Material
@@ -28,10 +32,13 @@ import com.ruangkerja.companion.util.AppJson
 // Controller TANPA state (hanya `repo` dan `app`), TANPA blok init, `internal`. Fungsinya `suspend` dan
 // berpindah ke Dispatchers.IO sendiri seperti sebelumnya, jadi pemanggil (SettingsScreen,
 // WorkspaceDetailScreen, WorkspaceListScreen) tidak berubah.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.76]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class ExportController(
-    private val repo: AppRepository,
+    private val workspaceStore: WorkspaceStore,
+    private val chapterStore: ChapterStore,
+    private val materialStore: MaterialStore,
+    private val taskStore: TaskStore,
+    private val flashcardStore: FlashcardStore,
     private val app: Application
 ) {
     @Serializable
@@ -47,10 +54,10 @@ internal class ExportController(
      *  entry: data.json) — biar konsisten sama restoreFromFile & lebih kecil ukurannya. */
     suspend fun buildExportFile(): java.io.File = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val bundle = ExportBundle(
-            workspaces = repo.allWorkspacesOnce(),
-            chapters = repo.allChaptersOnce(),
-            materials = repo.allMaterialsOnce(),
-            tasks = repo.allTasksOnce()
+            workspaces = workspaceStore.allWorkspacesOnce(),
+            chapters = chapterStore.allChaptersOnce(),
+            materials = materialStore.allMaterialsOnce(),
+            tasks = taskStore.allTasksOnce()
         )
         val dir = java.io.File(app.cacheDir, "exports").apply { mkdirs() }
         val file = java.io.File(dir, "ruangkerja_export_${System.currentTimeMillis()}.zip")
@@ -82,10 +89,10 @@ internal class ExportController(
             }
             val text = jsonText ?: return@withContext Result.failure(java.io.IOException("File zip tidak berisi data.json — pastikan ini hasil dari 'Ekspor Data'"))
             val bundle = AppJson.decodeFromString<ExportBundle>(text)
-            bundle.workspaces.forEach { repo.insertWorkspace(it) }
-            bundle.chapters.forEach { repo.insertChapter(it) }
-            bundle.materials.forEach { repo.insertMaterial(it) }
-            bundle.tasks.forEach { repo.insertTask(it) }
+            bundle.workspaces.forEach { workspaceStore.insertWorkspace(it) }
+            bundle.chapters.forEach { chapterStore.insertChapter(it) }
+            bundle.materials.forEach { materialStore.insertMaterial(it) }
+            bundle.tasks.forEach { taskStore.insertTask(it) }
             Result.success(bundle.workspaces.size)
         } catch (e: Exception) {
             Result.failure(e)
@@ -105,12 +112,12 @@ internal class ExportController(
     /** Sama kayak buildExportFile tapi diperkecil ke satu workspace aja, plus ikut nyertain
      *  flashcard (yang nggak ada di ExportBundle global) biar backup satu ruang kerja lengkap. */
     suspend fun buildWorkspaceExportFile(wsId: String): java.io.File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val ws = repo.allWorkspacesOnce().find { it.id == wsId } ?: return@withContext null
-        val chs = repo.allChaptersOnce().filter { it.workspaceId == wsId }
+        val ws = workspaceStore.allWorkspacesOnce().find { it.id == wsId } ?: return@withContext null
+        val chs = chapterStore.allChaptersOnce().filter { it.workspaceId == wsId }
         val chIds = chs.map { it.id }.toSet()
-        val mats = repo.allMaterialsOnce().filter { it.chapterId in chIds }
-        val cards = chIds.associateWith { repo.flashcards(it) }.filterValues { it.isNotEmpty() }
-        val relatedTasks = repo.allTasksOnce().filter { it.workspaceId == wsId }
+        val mats = materialStore.allMaterialsOnce().filter { it.chapterId in chIds }
+        val cards = chIds.associateWith { flashcardStore.flashcards(it) }.filterValues { it.isNotEmpty() }
+        val relatedTasks = taskStore.allTasksOnce().filter { it.workspaceId == wsId }
         val bundle = WorkspaceExportBundle(workspace = ws, chapters = chs, materials = mats, flashcards = cards, tasks = relatedTasks)
         val dir = java.io.File(app.cacheDir, "exports").apply { mkdirs() }
         val safe = ws.name.replace(Regex("[^A-Za-z0-9 _-]"), "").take(40).ifBlank { "workspace" }
@@ -127,17 +134,17 @@ internal class ExportController(
      *  dokumen rapi bukan JSON mentah. Balikin null di Android <10 (lihat catatan di
      *  ReportPdfBuilder.buildToDocuments). */
     suspend fun buildWorkspaceReportPdf(wsId: String): android.net.Uri? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val ws = repo.allWorkspacesOnce().find { it.id == wsId } ?: return@withContext null
-        val chs = repo.allChaptersOnce().filter { it.workspaceId == wsId }.sortedBy { it.orderIndex }
-        val mats = repo.allMaterialsOnce()
+        val ws = workspaceStore.allWorkspacesOnce().find { it.id == wsId } ?: return@withContext null
+        val chs = chapterStore.allChaptersOnce().filter { it.workspaceId == wsId }.sortedBy { it.orderIndex }
+        val mats = materialStore.allMaterialsOnce()
         val chapterData = chs.map { ch ->
             ChapterReportData(
                 chapter = ch,
                 materials = mats.filter { it.chapterId == ch.id }.sortedBy { it.createdAt },
-                flashcardCount = repo.flashcards(ch.id).size
+                flashcardCount = flashcardStore.flashcards(ch.id).size
             )
         }
-        val relatedTasks = repo.allTasksOnce().filter { it.workspaceId == wsId }
+        val relatedTasks = taskStore.allTasksOnce().filter { it.workspaceId == wsId }
         val data = WorkspaceReportData(workspace = ws, chapters = chapterData, tasks = relatedTasks)
         ReportPdfBuilder.buildToDocuments(app, data)
     }
@@ -151,8 +158,8 @@ internal class ExportController(
     )
 
     suspend fun buildChapterExportFile(chId: String): java.io.File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val ch = repo.chapter(chId) ?: return@withContext null
-        val bundle = ChapterExportBundle(chapter = ch, materials = repo.materialsOnce(chId), flashcards = repo.flashcards(chId))
+        val ch = chapterStore.chapter(chId) ?: return@withContext null
+        val bundle = ChapterExportBundle(chapter = ch, materials = materialStore.materialsOnce(chId), flashcards = flashcardStore.flashcards(chId))
         val dir = java.io.File(app.cacheDir, "exports").apply { mkdirs() }
         val safe = ch.name.replace(Regex("[^A-Za-z0-9 _-]"), "").take(40).ifBlank { "bab" }
         val file = java.io.File(dir, "ruangkerja_bab_${safe}_${System.currentTimeMillis()}.json")

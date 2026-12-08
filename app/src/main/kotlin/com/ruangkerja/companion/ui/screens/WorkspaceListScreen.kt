@@ -1,11 +1,7 @@
 package com.ruangkerja.companion.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -13,24 +9,23 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
-import kotlinx.coroutines.launch
+import com.ruangkerja.companion.viewmodel.SearchResult
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,33 +39,111 @@ private fun HeaderIconBtn(icon: ImageVector, contentDescription: String, onClick
     IconActionBtn(icon, contentDescription, 20.dp, onClick)
 }
 
+/** [BARU, 6 Des — v2.2.111] Tombol profil di header: foto akun bulat (huruf nama bila foto belum ada, ikon akun bila belum masuk). */
+@Composable
+private fun HeaderProfileBtn(profil: ProfilRingkas, onClick: () -> Unit) {
+    val user by profil.currentUser.collectAsStateWithLifecycle()
+    val profile by profil.profile.collectAsStateWithLifecycle()
+    val avatar by profil.avatar.collectAsStateWithLifecycle()
+    IconButton(onClick = onClick, modifier = Modifier.size(38.dp).semantics { contentDescription = "Akun" }) {
+        ProfileAvatar(avatar, profile?.displayName, user?.email, size = 28.dp)
+    }
+}
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 6a] Aksi menu kartu Ruang Kerja (Duplikat, Ekspor, Laporan PDF, Pin,
+ * Favorit) yang dipakai [workspaceMenuActions], [WorkspaceCardGrid], dan [WorkspaceCard]; ketiganya tidak perlu
+ * mengenal AppViewModel maupun aksi daftar yang lain.
+ */
+class WorkspaceMenuActions(
+    val duplicate: (Workspace) -> Unit,
+    val buildExportFile: suspend (workspaceId: String) -> java.io.File?,
+    val buildReportPdf: suspend (workspaceId: String) -> android.net.Uri?,
+    val togglePin: (Workspace) -> Unit,
+    val toggleFavorite: (Workspace) -> Unit
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 6a] Bagian "daftar Ruang Kerja" yang dibutuhkan Beranda dari luar:
+ * empat aliran state (daftar, kesiapan data, tampilan grid, Draft yang sedang dipindahkan manual), tujuh aksi
+ * (ganti tampilan, tambah, ubah, hapus, cari, batal dan pilih pada pemindahan manual), dan [menu] untuk kartu.
+ * Bagian dasbor/Jadwal dan Draft ada di [BerandaDashboardUi] dan [BerandaDraftUi] (langkah 6b).
+ */
+class DaftarRuangKerjaUi(
+    val workspaces: StateFlow<List<Workspace>>,
+    val isReady: StateFlow<Boolean>,
+    val layoutGrid: StateFlow<Boolean>,
+    val manualMoveDraft: StateFlow<Draft?>,
+    val toggleLayout: () -> Unit,
+    val add: (name: String, description: String) -> Unit,
+    val update: (Workspace) -> Unit,
+    val delete: (workspaceId: String) -> Unit,
+    val search: (query: String) -> List<SearchResult>,
+    val cancelManualMove: () -> Unit,
+    val pickForManualMove: (Workspace) -> Unit,
+    val menu: WorkspaceMenuActions
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 6b] Bagian dasbor Beranda (Progres, Jadwal Hari Ini, Lanjutkan, Materi
+ * Terbaru) yang dibutuhkan dari luar: lima aliran state dan empat aksi (centang Tugas, tambah, ubah, dan hapus Jadwal).
+ */
+class BerandaDashboardUi(
+    val tasks: StateFlow<List<Task>>,
+    val scheduleEntries: StateFlow<List<ScheduleEntry>>,
+    val lastChapterCard: StateFlow<Pair<Chapter, Workspace>?>,
+    val allChapters: StateFlow<List<Chapter>>,
+    val allMaterials: StateFlow<List<Material>>,
+    val toggleTask: (Task) -> Unit,
+    val addScheduleEntry: (title: String, startTime: String, endTime: String, location: String, daysOfWeek: Set<Int>) -> Unit,
+    val updateScheduleEntry: (ScheduleEntry) -> Unit,
+    val deleteScheduleEntry: (entryId: String) -> Unit
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 6b] Bagian pembuatan Draft dari Beranda: pemicu overlay editor
+ * (`showCreate`, dibagi dengan menu samping lewat ViewModel) dan tiga aksi simpan untuk [DraftEditorOverlay].
+ */
+class BerandaDraftUi(
+    val showCreate: StateFlow<Boolean>,
+    val setShowCreate: (Boolean) -> Unit,
+    val delete: (draftId: String) -> Unit,
+    val upsert: (Draft) -> Unit,
+    val saveAndCheckMatch: (Draft, shouldSave: Boolean, onDone: () -> Unit) -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+// [UBAH, 3 Des — audit SOLID ISP batch 3, langkah 6a dan 6b] Dulu menerima AppViewModel utuh (30 anggota dipakai); kini
+// [ruangKerja] (daftar Ruang Kerja), [dasbor] (dasbor dan Jadwal), dan [draftUi] (Draft).
 fun WorkspaceListScreen(
-    vm: AppViewModel, onOpen: (String) -> Unit, onOpenChapter: (String) -> Unit, onSettings: () -> Unit, onNotifications: () -> Unit, onOpenDrawer: () -> Unit,
+    ruangKerja: DaftarRuangKerjaUi, dasbor: BerandaDashboardUi, draftUi: BerandaDraftUi, onOpen: (String) -> Unit, onOpenChapter: (String) -> Unit,
+    // [UBAH, 6 Des — v2.2.111, halaman Akun] `onSettings` diganti `profil` + `onProfile`: ikon profil di header kini foto
+    // akun dan membuka halaman Akun (bukan Pengaturan; Pengaturan tetap lewat drawer). `profil` juga memberi nama sapaan.
+    profil: ProfilRingkas, onProfile: () -> Unit, onNotifications: () -> Unit, onOpenDrawer: () -> Unit,
     // [BARU, 18-19 Nov — redesain Beranda tahap 2, Akses Cepat baru Draft/Favorit/Kalender/Todo
     // List] 3 callback navigasi baru buat Akses Cepat yang BARU (lihat AksesCepatRow di bawah).
     // "Draft" Akses Cepat SENGAJA TIDAK dapet callback baru — reuse onOpenDrawer yang SUDAH ADA
     // (drawer isinya daftar draft, sama kayak tombol Menu header versi lama).
     onOpenTasks: () -> Unit, onOpenSchedule: () -> Unit, onOpenFavorit: () -> Unit
 ) {
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val isReady by vm.isReady.collectAsStateWithLifecycle()
-    val layoutGrid by vm.layoutGrid.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val workspaces by ruangKerja.workspaces.collectAsStateWithLifecycle()
+    val isReady by ruangKerja.isReady.collectAsStateWithLifecycle()
+    val layoutGrid by ruangKerja.layoutGrid.collectAsStateWithLifecycle()
+    val tasks by dasbor.tasks.collectAsStateWithLifecycle()
     // [BARU, 16 Nov — redesain Beranda: Progres ring, Akses Cepat, "Lanjutkan", Jadwal Hari Ini]
     // Lihat AppViewModel.kt buat sumber scheduleEntries/lastChapterCard. Dasbor ini SENGAJA
     // nambah balik elemen "berkotak" yang SEBELUMNYA sengaja dihapus dari Beranda (lihat catatan
     // "[DIHAPUS] 3 pil..." di bawah) — keputusan EKSPLISIT William (desain referensi + minta
     // fitur Todo/Jadwal beneran dibikin, bukan cuma kosmetik), BUKAN kelupaan soal keputusan lama.
-    val scheduleEntries by vm.scheduleEntries.collectAsStateWithLifecycle()
-    val lastChapterCard by vm.lastChapterCard.collectAsStateWithLifecycle()
+    val scheduleEntries by dasbor.scheduleEntries.collectAsStateWithLifecycle()
+    val lastChapterCard by dasbor.lastChapterCard.collectAsStateWithLifecycle()
     // [BARU, 18-19 Nov — redesain Beranda tahap 2, Gambar 2: section "Materi Terbaru"] allChapters/
     // allMaterials BARU di AppViewModel (lintas-workspace, beda dari vm.chapters/vm.materials yang
     // ke-scope ke Bab/Ruang-Kerja yang lagi dibuka — lihat catatan di AppViewModel.kt). Dipakai
     // JUGA buat resolve nama Bab/Ruang-Kerja induk tiap Materi Terbaru (materiTerbaru di bawah).
-    val allChapters by vm.allChapters.collectAsStateWithLifecycle()
-    val allMaterials by vm.allMaterials.collectAsStateWithLifecycle()
+    val allChapters by dasbor.allChapters.collectAsStateWithLifecycle()
+    val allMaterials by dasbor.allMaterials.collectAsStateWithLifecycle()
     // [FIX, 20 Nov — laporan William: app nggak bisa dibuka dari icon (nyangkut lama di splash
     // lalu force-close TANPA pesan error, tapi sukses kalau dibuka lewat tombol Run AndroidIDE)
     // SETELAH pasang v2.2.44/45] BELUM ROOT-CAUSE-CONFIRMED — belum ada stack trace logcat asli
@@ -132,7 +205,7 @@ fun WorkspaceListScreen(
     // gak bisa lagi local `remember` punya layar ini.
     // [DIPINDAH, 19 Okt] draftEditTarget (overlay-nya) udah pindah RENDER-nya ke
     // RuangKerjaApp/MainActivity.kt — lihat catatan relokasi di bawah, dekat bekas lokasinya.
-    val showCreateDraft by vm.showCreateDraft.collectAsStateWithLifecycle()
+    val showCreateDraft by draftUi.showCreate.collectAsStateWithLifecycle()
     var fabMenuOpen by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var confirmDel by remember { mutableStateOf<Workspace?>(null) }
@@ -146,7 +219,10 @@ fun WorkspaceListScreen(
     // "zona waktu aplikasi" di dokumen audit 11 Okt — remember{} tetap sekali-hitung per
     // komposisi, TIDAK ditambah mekanisme refresh baru (scope perbaikan ini cuma ganti sumber jam).
     val hour = remember { DateUtils.currentZoned().hour }
-    val greeting = when { hour in 4..10 -> "Selamat pagi"; hour in 11..14 -> "Selamat siang"; hour in 15..17 -> "Selamat sore"; else -> "Selamat malam" }
+    val salam = when { hour in 4..10 -> "Selamat pagi"; hour in 11..14 -> "Selamat siang"; hour in 15..17 -> "Selamat sore"; else -> "Selamat malam" }
+    // [BARU, 6 Des — v2.2.111] Nama depan hanya ada bila sudah masuk ("Selamat pagi, William"); tanpa login tetap "Selamat pagi".
+    val greetingName by profil.greetingName.collectAsStateWithLifecycle()
+    val greeting = greetingName?.let { "$salam, $it" } ?: salam
     // [FIX, 22 Sep] Side drawer Beranda ("ala chat AI") DIPINDAH ke RuangKerjaApp
     // (MainActivity.kt), ngebungkus Scaffold PALING LUAR di sana (termasuk bottom nav bar-nya)
     // — bukan di sini lagi. Alasannya: dibungkus di LAYAR INI doang bikin drawer cuma nutupin
@@ -167,11 +243,9 @@ fun WorkspaceListScreen(
     //   - Toggle Grid/List → pindah jadi tombol kecil di sebelah label "Workspace Kamu" (lihat
     //     WorkspaceKamuHeader di bawah), bukan dihapus — fiturnya tetap ada, cuma lebih dekat ke
     //     konten yang dia pengaruhi (daftar Ruang Kerja), bukan nempel di header paling atas.
-    // Ikon profil ARAHNYA ke onSettings (SAMA PERSIS kayak ikon Pengaturan versi lama) — app ini
-    // TIDAK punya layar Profil tersendiri (SupabaseAuthManager.AuthUser cuma punya id/email/
-    // accessToken, nggak ada nama tampilan), jadi "profil" di sini murni ikon pengganti visual,
-    // BUKAN fitur baru. [BELUM DIUJI] 3 nama ikon baru (MenuBook/NotificationsNone/AccountCircle)
-    // — standar Material Icons, tapi belum ada compiler buat verifikasi (lihat CHANGELOG).
+    // [UBAH, 6 Des — v2.2.111] Ikon profil dulu hanya pengganti visual yang membuka Pengaturan (app belum punya layar
+    // Profil). Sekarang halaman Akun ada: ikon ini menampilkan foto akun (atau ikon akun bila belum masuk) dan membuka
+    // halaman Akun lewat `onProfile`.
     Scaffold(
         containerColor = AppBg,
         topBar = {
@@ -181,17 +255,17 @@ fun WorkspaceListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Outlined.MenuBook, null, tint = AppAccent, modifier = Modifier.size(22.dp))
+                    Icon(RkrIcon.BookOpen.vector(), null, tint = AppAccent, modifier = Modifier.size(22.dp))
                     Text(
                         "RKR", color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = 0.2.sp,
                         modifier = Modifier.weight(1f).padding(start = 6.dp)
                     )
-                    HeaderIconBtn(Icons.Default.Search, "Cari") { showSearch = true }
+                    HeaderIconBtn(RkrIcon.Search.vector(), "Cari") { showSearch = true }
                     // onNotifications SUDAH dipasang dari MainActivity.kt sejak lama (lihat
                     // composable("home")), tapi SEBELUM ini belum pernah benar-benar dipanggil
                     // di dalam badan WorkspaceListScreen — sekarang baru dipakai di sini.
-                    HeaderIconBtn(Icons.Outlined.NotificationsNone, "Notifikasi", onNotifications)
-                    HeaderIconBtn(Icons.Outlined.AccountCircle, "Profil", onSettings)
+                    HeaderIconBtn(RkrIcon.Bell.vector(), "Notifikasi", onNotifications)
+                    HeaderProfileBtn(profil, onProfile)
                 }
                 HorizontalDivider(color = AppBorder)
             }
@@ -218,7 +292,7 @@ fun WorkspaceListScreen(
                                 .clip(RoundedCornerShape(12.dp)).background(Danger.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            Icon(Icons.Outlined.WarningAmber, null, tint = Danger, modifier = Modifier.size(17.dp))
+                            Icon(RkrIcon.Warning.vector(), null, tint = Danger, modifier = Modifier.size(17.dp))
                             Text(
                                 if (overdueTasks == 1) "1 tugas telah melewati deadline" else "$overdueTasks tugas telah melewati deadline",
                                 color = Danger, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
@@ -255,7 +329,7 @@ fun WorkspaceListScreen(
                                     lastChapterCard = lastChapterCard, tasks = tasks, tasksToday = tasksToday,
                                     todayScheduleEntries = todayScheduleEntries, materiTerbaru = materiTerbaru,
                                     onOpenChapter = onOpenChapter,
-                                    onToggleTask = { vm.toggleTask(it) },
+                                    onToggleTask = { dasbor.toggleTask(it) },
                                     onOpenDraft = onOpenDrawer, onOpenFavorit = onOpenFavorit, onOpenSchedule = onOpenSchedule, onOpenTasks = onOpenTasks,
                                     onAddSchedule = { editingSchedule = null; showScheduleDialog = true },
                                     onEditSchedule = { editingSchedule = it; showScheduleDialog = true }
@@ -267,12 +341,13 @@ fun WorkspaceListScreen(
                             item {
                                 Box(Modifier.fillMaxWidth().padding(top = Spacing.md), contentAlignment = Alignment.Center) {
                                     EmptyView(
-                                        Icons.Outlined.FolderOpen,
+                                        RkrIcon.Folder.vector(),
                                         "Belum ada ruang kerja",
                                         "Ruang kerja membantumu mengelompokkan bab dan materi per topik atau mata kuliah.",
                                         actionLabel = "Buat Ruang Kerja",
-                                        actionIcon = Icons.Default.Add,
-                                        onAction = { showCreate = true }
+                                        actionIcon = RkrIcon.Add.vector(),
+                                        onAction = { showCreate = true },
+                                        illustration = RkrIllustration.WelcomeWorkspace
                                     )
                                 }
                             }
@@ -292,17 +367,17 @@ fun WorkspaceListScreen(
                                     lastChapterCard = lastChapterCard, tasks = tasks, tasksToday = tasksToday,
                                     todayScheduleEntries = todayScheduleEntries, materiTerbaru = materiTerbaru,
                                     onOpenChapter = onOpenChapter,
-                                    onToggleTask = { vm.toggleTask(it) },
+                                    onToggleTask = { dasbor.toggleTask(it) },
                                     onOpenDraft = onOpenDrawer, onOpenFavorit = onOpenFavorit, onOpenSchedule = onOpenSchedule, onOpenTasks = onOpenTasks,
                                     onAddSchedule = { editingSchedule = null; showScheduleDialog = true },
                                     onEditSchedule = { editingSchedule = it; showScheduleDialog = true }
                                 )
                             }
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                WorkspaceKamuHeader(layoutGrid) { vm.toggleLayoutGrid() }
+                                WorkspaceKamuHeader(layoutGrid) { ruangKerja.toggleLayout() }
                             }
                             items(workspaces, key = { it.id }) { ws ->
-                                WorkspaceCardGrid(ws, vm, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws })
+                                WorkspaceCardGrid(ws, ruangKerja.menu, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws })
                             }
                         }
                     } else {
@@ -318,13 +393,13 @@ fun WorkspaceListScreen(
                                     lastChapterCard = lastChapterCard, tasks = tasks, tasksToday = tasksToday,
                                     todayScheduleEntries = todayScheduleEntries, materiTerbaru = materiTerbaru,
                                     onOpenChapter = onOpenChapter,
-                                    onToggleTask = { vm.toggleTask(it) },
+                                    onToggleTask = { dasbor.toggleTask(it) },
                                     onOpenDraft = onOpenDrawer, onOpenFavorit = onOpenFavorit, onOpenSchedule = onOpenSchedule, onOpenTasks = onOpenTasks,
                                     onAddSchedule = { editingSchedule = null; showScheduleDialog = true },
                                     onEditSchedule = { editingSchedule = it; showScheduleDialog = true }
                                 )
                                 Spacer(Modifier.height(Spacing.sm))
-                                WorkspaceKamuHeader(layoutGrid) { vm.toggleLayoutGrid() }
+                                WorkspaceKamuHeader(layoutGrid) { ruangKerja.toggleLayout() }
                                 Spacer(Modifier.height(Spacing.sm))
                             }
                             // [FIX, 23 Nov — laporan William: scroll daftar Ruang Kerja (mode List)
@@ -345,7 +420,7 @@ fun WorkspaceListScreen(
                             // & WorkspaceDetailScreen.kt — SENGAJA tidak disentuh, bukan bagian
                             // dari laporan ini).
                             items(workspaces, key = { it.id }) { ws ->
-                                WorkspaceCard(ws, vm, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws })
+                                WorkspaceCard(ws, ruangKerja.menu, onOpen, onRename = { renameTarget = ws }, onDelete = { confirmDel = ws })
                             }
                         }
                     }
@@ -367,7 +442,7 @@ fun WorkspaceListScreen(
                     containerColor = AppAccent,
                     contentColor   = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(16.dp)
-                ) { Icon(Icons.Default.Add, "Baru", Modifier.size(22.dp)) }
+                ) { Icon(RkrIcon.Add.vector(), "Baru", Modifier.size(22.dp)) }
             }
             // [FIX, 22 Sep — masukan William] Menu 2-pilihan (Draft/Ruang Kerja) tadinya
             // DropdownMenu polos (bubble kecil nempel FAB) — sekarang ModalBottomSheet dengan
@@ -379,7 +454,7 @@ fun WorkspaceListScreen(
                 CreateMenuSheet(
                     onDismiss = { fabMenuOpen = false },
                     onCreateWorkspace = { showCreate = true },
-                    onCreateDraft = { vm.setShowCreateDraft(true) }
+                    onCreateDraft = { draftUi.setShowCreate(true) }
                 )
             }
         }
@@ -394,7 +469,7 @@ fun WorkspaceListScreen(
                 Column { EyebrowLabel("Deskripsi (Opsional)", modifier = Modifier.padding(bottom = 6.dp)); AppInputFlat(desc, { desc = it }, "Topik atau tujuan belajar...", singleLine = false, minLines = 2) }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
                     GhostBtn("Batal", { showCreate = false }, Modifier.weight(1f))
-                    PrimaryBtn("Buat", { if (name.isNotBlank()) { vm.addWorkspace(name.trim(), desc.trim()); showCreate = false } }, Modifier.weight(2f), enabled = name.isNotBlank())
+                    PrimaryBtn("Buat", { if (name.isNotBlank()) { ruangKerja.add(name.trim(), desc.trim()); showCreate = false } }, Modifier.weight(2f), enabled = name.isNotBlank())
                 }
             }
         }
@@ -409,11 +484,11 @@ fun WorkspaceListScreen(
             onDismiss = { showScheduleDialog = false },
             onSave = { title, start, end, loc, days ->
                 val existing = editingSchedule
-                if (existing == null) vm.addScheduleEntry(title, start, end, loc, days)
-                else vm.updateScheduleEntry(existing.copy(title = title.trim(), startTime = start.trim(), endTime = end.trim(), location = loc.trim(), daysOfWeek = days))
+                if (existing == null) dasbor.addScheduleEntry(title, start, end, loc, days)
+                else dasbor.updateScheduleEntry(existing.copy(title = title.trim(), startTime = start.trim(), endTime = end.trim(), location = loc.trim(), daysOfWeek = days))
                 showScheduleDialog = false
             },
-            onDelete = editingSchedule?.let { entry -> { vm.deleteScheduleEntry(entry.id); showScheduleDialog = false } }
+            onDelete = editingSchedule?.let { entry -> { dasbor.deleteScheduleEntry(entry.id); showScheduleDialog = false } }
         )
     }
 
@@ -425,10 +500,10 @@ fun WorkspaceListScreen(
     if (showCreateDraft) {
         DraftEditorOverlay(
             initial = null,
-            onDeleteDraft = { id -> vm.deleteDraft(id) },
-            onUpsertDraft = { draft -> vm.upsertDraft(draft) },
-            onSaveDraftAndCheckMatch = { draft, shouldSave, onDone -> vm.saveDraftAndCheckMatch(draft, shouldSave, onDone) },
-            onDismiss = { vm.setShowCreateDraft(false) }
+            onDeleteDraft = { id -> draftUi.delete(id) },
+            onUpsertDraft = { draft -> draftUi.upsert(draft) },
+            onSaveDraftAndCheckMatch = { draft, shouldSave, onDone -> draftUi.saveAndCheckMatch(draft, shouldSave, onDone) },
+            onDismiss = { draftUi.setShowCreate(false) }
         )
     }
 
@@ -453,15 +528,15 @@ fun WorkspaceListScreen(
     // titik tiga draft di drawer). Abis pilih Ruang Kerja, nyambung ke chapterPicker yang SAMA
     // persis (ikut dirender di MainActivity.kt juga sekarang) — gak bikin alur/dialog Bab
     // terpisah.
-    val manualMoveDraft by vm.manualMoveWorkspacePicker.collectAsStateWithLifecycle()
+    val manualMoveDraft by ruangKerja.manualMoveDraft.collectAsStateWithLifecycle()
     manualMoveDraft?.let { draft ->
-        AppDialog("Pindahkan ke Ruang Kerja", { vm.cancelManualMove() }) {
+        AppDialog("Pindahkan ke Ruang Kerja", { ruangKerja.cancelManualMove() }) {
             if (workspaces.isEmpty()) {
                 Text("Belum ada Ruang Kerja. Buat Ruang Kerja terlebih dahulu.", color = AppTextMuted, fontSize = 13.sp, lineHeight = 19.sp)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     workspaces.forEach { ws ->
-                        GhostBtn(ws.name.ifBlank { "(Tanpa Nama)" }, { vm.pickWorkspaceForManualMove(ws) }, Modifier.fillMaxWidth())
+                        GhostBtn(ws.name.ifBlank { "(Tanpa Nama)" }, { ruangKerja.pickForManualMove(ws) }, Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -482,7 +557,7 @@ fun WorkspaceListScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
                     GhostBtn("Batal", { renameTarget = null }, Modifier.weight(1f))
                     PrimaryBtn("Simpan", {
-                        if (name.isNotBlank()) { vm.updateWorkspace(ws.copy(name = name.trim())); renameTarget = null }
+                        if (name.isNotBlank()) { ruangKerja.update(ws.copy(name = name.trim())); renameTarget = null }
                     }, Modifier.weight(2f), enabled = name.isNotBlank())
                 }
             }
@@ -494,226 +569,15 @@ fun WorkspaceListScreen(
             onDismissRequest = { confirmDel = null },
             containerColor   = AppBgCard,
             shape            = RoundedCornerShape(Radius.dialog),
-            icon             = { Icon(Icons.Default.DeleteForever, null, tint = Danger) },
+            icon             = { Icon(RkrIcon.Delete.vector(), null, tint = Danger) },
             title            = { Text("Hapus Ruang Kerja?", color = AppText, fontWeight = FontWeight.Bold) },
             text             = { Text("\"${ws.name}\" beserta semua bab dan materi di dalamnya akan dihapus permanen.", color = AppTextMuted, lineHeight = 20.sp) },
-            confirmButton    = { TextButton(onClick = { vm.deleteWorkspace(ws.id); confirmDel = null }) { Text("Hapus", color = Danger, fontWeight = FontWeight.Bold) } },
+            confirmButton    = { TextButton(onClick = { ruangKerja.delete(ws.id); confirmDel = null }) { Text("Hapus", color = Danger, fontWeight = FontWeight.Bold) } },
             dismissButton    = { TextButton(onClick = { confirmDel = null }) { Text("Batal", color = AppTextMuted) } }
         )
     }
 
     if (showSearch) {
-        SearchOverlay({ q -> vm.search(q) }, onOpenWorkspace = onOpen, onOpenChapter = onOpenChapter, onDismiss = { showSearch = false })
+        SearchOverlay({ q -> ruangKerja.search(q) }, onOpenWorkspace = onOpen, onOpenChapter = onOpenChapter, onDismiss = { showSearch = false })
     }
 }
-
-// ── Menu FAB Beranda — ModalBottomSheet "Mulai sesuatu" niru gambar referensi William
-// (pola ala Drive: judul+subjudul di atas, opsi dikelompokkan dalam satu kartu dengan
-// ikon+judul+deskripsi+chevron per baris, Batal berdiri sendiri di bawah kartu). Pola
-// hide()-dulu-baru-dismiss sama persis kayak CardOverflowMenu di CommonComponents.kt —
-// biar animasi nutupnya mulus, bukan ujug-ujug ilang. ──
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CreateMenuSheet(onDismiss: () -> Unit, onCreateWorkspace: () -> Unit, onCreateDraft: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    fun closeSheet() { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = AppBgCard,
-        contentColor = AppText,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = AppBorder) }
-    ) {
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Spacing.lg).padding(bottom = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Icon(Icons.Outlined.EditNote, null, tint = AppText, modifier = Modifier.size(22.dp))
-                Column {
-                    Text("Mulai sesuatu", color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Pilih apa yang ingin Anda buat.", color = AppTextMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 1.dp))
-                }
-            }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgMuted)) {
-                CreateMenuRow(Icons.Outlined.FolderOpen, "Workspace", "Buat ruang kerja baru untuk materi dan bab Anda.") {
-                    onCreateWorkspace(); closeSheet()
-                }
-                HorizontalDivider(color = AppBorder.copy(alpha = 0.4f))
-                CreateMenuRow(Icons.Outlined.Description, "Draft", "Catatan cepat, kapan saja.") {
-                    onCreateDraft(); closeSheet()
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.card))
-                    .clickable { closeSheet() }
-                    .padding(horizontal = Spacing.sm, vertical = Spacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
-            ) {
-                Box(
-                    Modifier.size(22.dp).clip(CircleShape).border(1.dp, AppTextMuted, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Close, null, tint = AppTextMuted, modifier = Modifier.size(13.dp))
-                }
-                Text("Batal", color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreateMenuRow(icon: ImageVector, title: String, desc: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.lg, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md)
-    ) {
-        Icon(icon, null, tint = AppAccent, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(desc, color = AppTextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 1.dp))
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(18.dp))
-    }
-}
-
-// ── Aksi menu kartu Ruang Kerja. [DIGABUNG, audit duplikasi 2 Okt] Dulu daftar aksi (Ubah nama, Duplikat,
-// Ekspor, Laporan PDF, Pin, Hapus) PLUS fungsi ekspornya ditulis dua kali persis sama di WorkspaceCardGrid
-// dan WorkspaceCard (tampilan grid vs daftar) — menambah satu menu di salah satunya membuat dua tampilan
-// itu beda diam-diam. Sekarang satu sumber; kedua tampilan cuma beda tata letak. ──
-@Composable
-private fun workspaceMenuActions(ws: Workspace, vm: AppViewModel, onRename: () -> Unit, onDelete: () -> Unit): List<CardMenuAction> {
-    val date = remember(ws.createdAt) { DateUtils.formatDisplayDate(ws.createdAt) }
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    return listOf(
-        CardMenuAction("Dibuat $date", Icons.Default.CalendarToday, enabled = false, onClick = {}),
-        CardMenuAction("Ubah nama", Icons.Outlined.EditNote, onClick = onRename),
-        CardMenuAction("Duplikat", Icons.Outlined.ContentCopy, onClick = { vm.duplicateWorkspace(ws) }),
-        CardMenuAction("Ekspor", Icons.Outlined.IosShare, onClick = {
-            launchExportShare(scope, ctx, "application/json", "Ekspor Ruang Kerja", "Gagal ekspor ruang kerja.") { vm.buildWorkspaceExportFile(ws.id) }
-        }),
-        CardMenuAction("Buat Laporan (PDF)", Icons.Outlined.PictureAsPdf, onClick = {
-            scope.launch {
-                try {
-                    val uri = vm.buildWorkspaceReportPdf(ws.id)
-                    if (uri == null) { Toast.makeText(ctx, "Gagal membuat laporan (perlu Android 10 ke atas).", Toast.LENGTH_LONG).show(); return@launch }
-                    Toast.makeText(ctx, "Laporan tersimpan di Documents/Ruang Kerja", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) { Toast.makeText(ctx, "Gagal membuat laporan: ${e.message}", Toast.LENGTH_SHORT).show() }
-            }
-        }),
-        CardMenuAction(if (ws.pinned) "Lepas Pin" else "Pin ke atas", Icons.Outlined.PushPin, onClick = { vm.toggleWorkspacePin(ws) }),
-        // [BARU, 27 Nov — Favorit gak bisa di-set dari mana pun, layar Favorit selalu kosong]
-        CardMenuAction(if (ws.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (ws.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = { vm.toggleFavoriteWorkspace(ws) }),
-        CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
-    )
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun WorkspaceCardGrid(ws: Workspace, vm: AppViewModel, onOpen: (String) -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
-
-    // TANPA fill/background (bukan AppCard), tapi dikasih outline 1dp tipis biar tetep
-    // ada batas antar tile — kalau polos tanpa apa-apa, di grid malah lebih parah nggak
-    // kelihatan batasnya dibanding mode list (nggak ada garis pemisah natural kayak divider).
-    // [UBAH, 23 Nov — laporan William: kartu Ruang Kerja mode Grid kegedean] Padding/ikon/teks
-    // dikecilin proporsional. [CATATAN JUJUR] tebakan terbaik, belum diukur di device beneran.
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.card))
-            .border(1.dp, AppBorder.copy(alpha = 0.5f), RoundedCornerShape(Radius.card))
-            .combinedClickable(onClick = { onOpen(ws.id) }, onLongClick = { menuExpanded = true })
-            .padding(10.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(24.dp))
-            CardOverflowMenu(
-                expanded = menuExpanded,
-                onExpandedChange = { menuExpanded = it },
-                actions = workspaceMenuActions(ws, vm, onRename, onDelete)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (ws.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(10.dp))
-            Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        if (ws.description.isNotBlank()) {
-            Text(ws.description, color = AppTextMuted, fontSize = 11.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun WorkspaceCard(ws: Workspace, vm: AppViewModel, onOpen: (String) -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
-
-    // TANPA AppCard, tapi dikasih garis pembatas tipis di bawah tiap baris — pas dicoba
-    // ternyata tanpa itu beneran nggak kerasa ada batas antar item (apalagi di mode terang,
-    // AppBgCard cuma beda dikit banget dari AppBg).
-    // [UBAH, 23 Nov — laporan William: baris Ruang Kerja mode List kegedean] Padding/ikon/teks
-    // dikecilin proporsional. [CATATAN JUJUR] tebakan terbaik, belum diukur di device beneran.
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .combinedClickable(onClick = { onOpen(ws.id) }, onLongClick = { menuExpanded = true })
-                .padding(vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Outlined.FolderOpen, null, tint = AppTextMuted, modifier = Modifier.size(22.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (ws.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(11.dp))
-                    Text(ws.name, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                }
-                if (ws.description.isNotBlank()) Text(ws.description, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 1.dp))
-            }
-            CardOverflowMenu(
-                expanded = menuExpanded,
-                onExpandedChange = { menuExpanded = it },
-                actions = workspaceMenuActions(ws, vm, onRename, onDelete)
-            )
-        }
-        HorizontalDivider(color = AppBorder.copy(alpha = 0.5f))
-    }
-}
-
-// [PECAH, 21 Nov — Kelompok A audit SOLID] Composable dasbor Beranda (BerandaDashboard,
-// GreetingHeader, TodoHariIniSection/Row, ProgresRingRow, AksesCepatRow/Item, LanjutkanCard,
-// MateriTerbaruSection/RowItem, JadwalHariIniSection/TimelineRow, data class MateriTerbaruRow)
-// SUDAH PINDAH ke file baru BerandaDashboard.kt (package yang sama, ui.screens) — murni biar
-// file ini nggak sebesar sebelumnya (dulu 1086 baris), ISI/LOGIC-nya DISALIN APA ADANYA, nol
-// ubahan perilaku. JadwalEntryRow, scheduleEntryMinutes, dan ScheduleEntryDialog (dulu di bawah
-// file ini, dipakai bareng JadwalScreen.kt) SUDAH PINDAH juga ke ui/components/CommonComponents.kt
-// — lebih pas di situ karena genuinely dipakai BERSAMA oleh WorkspaceListScreen.kt (lewat
-// BerandaDashboard.kt) dan JadwalScreen.kt, bukan cuma "numpang" di salah satu layar pemanggilnya.
-// WorkspaceKamuHeader di bawah ini TETAP TINGGAL di sini (BUKAN ikut pindah ke BerandaDashboard.kt)
-// karena dia dipanggil LANGSUNG dari badan WorkspaceListScreen (bukan dari dalam BerandaDashboard)
-// dan lebih berkaitan erat sama daftar Ruang Kerja (toggle Grid/List yang dia tampilkan ada tepat
-// di atas WorkspaceCardGrid/WorkspaceCard). [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde
-// Kelompok A — lihat CHANGELOG.
-
-/** Label section "Workspace Kamu" (BARU, 18-19 Nov) — satu-satunya pengganti akses tab/kartu
- *  Workspace lama. Toggle Grid/List PINDAH ke sini (dulu di header paling atas) — fiturnya TETAP
- *  ADA, nol ubahan logic (masih vm.toggleLayoutGrid() yang sama), cuma lebih dekat ke daftar
- *  Ruang Kerja yang dia pengaruhi. */
-@Composable
-private fun WorkspaceKamuHeader(layoutGrid: Boolean, onToggleLayout: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        EyebrowLabel("Workspace Kamu")
-        IconActionBtn(if (layoutGrid) Icons.Default.ViewList else Icons.Default.GridView, if (layoutGrid) "Tampilan Daftar" else "Tampilan Grid", 18.dp, onToggleLayout)
-    }
-}
-

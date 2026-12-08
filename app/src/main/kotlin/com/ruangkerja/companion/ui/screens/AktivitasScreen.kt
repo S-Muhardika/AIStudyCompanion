@@ -9,13 +9,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +31,7 @@ import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.AppHeader
 import com.ruangkerja.companion.ui.components.EmptyHint
 import com.ruangkerja.companion.ui.components.EmptyView
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.draftDisplayTitle
@@ -74,7 +68,6 @@ import kotlinx.coroutines.flow.StateFlow
 //      (mis. sinkron kalender) menggeser waktunya.
 // Angka di kartu statistik = jumlah baris jenis itu pada 7 hari terakhir (bukan total seumur
 // hidup). Zona waktu = zona perangkat, sama seperti DateUtils.formatDisplayDate.
-// [BELUM DIUJI DI COMPILER]
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
 private enum class ActType { MATERI, CATATAN, RINGKASAN, TUGAS, LAINNYA }
@@ -105,12 +98,13 @@ private fun actColor(t: ActType): Color = when (t) {
     ActType.LAINNYA -> AppTextMuted
 }
 
+@Composable
 private fun actIcon(t: ActType): ImageVector = when (t) {
-    ActType.MATERI -> Icons.Outlined.Description
-    ActType.CATATAN -> Icons.Outlined.EditNote
-    ActType.RINGKASAN -> Icons.Outlined.AutoAwesome
-    ActType.TUGAS -> Icons.Outlined.TaskAlt
-    ActType.LAINNYA -> Icons.Outlined.History
+    ActType.MATERI -> RkrIcon.ContentMateri.vector()
+    ActType.CATATAN -> RkrIcon.ContentCatatan.vector()
+    ActType.RINGKASAN -> RkrIcon.ContentRingkasan.vector()
+    ActType.TUGAS -> RkrIcon.TodoList.vector()
+    ActType.LAINNYA -> RkrIcon.Activity.vector()
 }
 
 private fun joinSub(action: String, ctx: String?): String =
@@ -268,15 +262,16 @@ fun AktivitasScreen(
                 item(key = "empty-all") {
                     Box(Modifier.fillMaxWidth().padding(top = Spacing.xl), contentAlignment = Alignment.Center) {
                         EmptyView(
-                            Icons.Outlined.History,
+                            RkrIcon.Activity.vector(),
                             "Belum ada aktivitas",
-                            "Materi, catatan, ringkasan, dan tugas yang dibuat atau diperbarui dalam 7 hari terakhir akan muncul di sini."
+                            "Materi, catatan, ringkasan, dan tugas yang dibuat atau diperbarui dalam 7 hari terakhir akan muncul di sini.",
+                            illustration = RkrIllustration.EmptyActivity
                         )
                     }
                 }
             } else if (shown.isEmpty()) {
                 item(key = "empty-filter") {
-                    EmptyHint(Icons.Outlined.History, "Belum ada aktivitas untuk filter ini.", modifier = Modifier.padding(top = Spacing.xl))
+                    EmptyHint(RkrIcon.Activity.vector(), "Belum ada aktivitas untuk filter ini.", modifier = Modifier.padding(top = Spacing.xl))
                 }
             } else {
                 grouped.forEach { (date, dayEvents) ->
@@ -374,7 +369,7 @@ private fun ActivityRow(e: ActEvent, isLastInDay: Boolean, timeText: String, onC
                 Text(e.subtitle, color = AppTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(timeText, color = AppTextDim, fontSize = 11.sp)
-            if (canOpen) Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
+            if (canOpen) Icon(RkrIcon.ChevronRight.vector(), null, tint = AppTextDim, modifier = Modifier.size(16.dp))
         }
     }
 }

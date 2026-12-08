@@ -5,9 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -15,10 +12,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.style.TextOverflow
 import com.ruangkerja.companion.data.db.Draft
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.draftDisplayTitle
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 
 // [DIPINDAH, audit item 2 — 27 Sep] HomeDrawerContent & HomeDrawerRow dipindah dari
@@ -34,7 +34,10 @@ import com.ruangkerja.companion.ui.theme.*
 // [FIX, 22 Sep] Gak private lagi — dipanggil dari RuangKerjaApp (MainActivity.kt) sekarang,
 // soalnya ModalNavigationDrawer yang make dia udah pindah ke sana. ──
 @Composable
-fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDraft: (Draft) -> Unit, onNewDraft: () -> Unit, onDeleteDraft: (Draft) -> Unit, onMoveDraft: (Draft) -> Unit, onToggleFavoriteDraft: (Draft) -> Unit, onSettings: () -> Unit, onNotifications: () -> Unit) {
+fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDraft: (Draft) -> Unit, onNewDraft: () -> Unit, onDeleteDraft: (Draft) -> Unit, onMoveDraft: (Draft) -> Unit, onToggleFavoriteDraft: (Draft) -> Unit, onSettings: () -> Unit, onNotifications: () -> Unit,
+    // [BARU, 6 Des — v2.2.111, halaman Akun] Baris profil di bawah Pengaturan: foto + nama akun yang sedang masuk.
+    profil: ProfilRingkas, onProfile: () -> Unit
+) {
     // Lebar dinaikin sedikit (280→312dp) & radius sudut dihapus total (RectangleShape) —
     // drawer sekarang persegi tegas, bukan melengkung di sisi kanannya.
     ModalDrawerSheet(drawerContainerColor = AppBgCard, drawerContentColor = AppText, drawerShape = RectangleShape, modifier = Modifier.width(312.dp)) {
@@ -52,7 +55,7 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Add, null, tint = AppAccent, modifier = Modifier.size(18.dp))
+                Icon(RkrIcon.Add.vector(), null, tint = AppAccent, modifier = Modifier.size(18.dp))
                 Text("Draft Baru", color = AppAccent, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             }
 
@@ -61,7 +64,10 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
 
             if (drafts.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Belum ada draft", color = AppTextDim, fontSize = 12.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RkrIllustrationImage(RkrIllustration.EmptyDraft, Modifier.size(width = 140.dp, height = 112.dp))
+                        Text("Belum ada draft", color = AppTextDim, fontSize = 12.sp)
+                    }
                 }
             } else {
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -80,7 +86,7 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Notifications, null, tint = AppTextMuted, modifier = Modifier.size(17.dp))
+                Icon(RkrIcon.Bell.vector(), null, tint = AppTextMuted, modifier = Modifier.size(17.dp))
                 Text("Notifikasi", color = AppTextMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 if (pendingSuggestionCount > 0) {
                     Box(
@@ -98,9 +104,10 @@ fun HomeDrawerContent(drafts: List<Draft>, pendingSuggestionCount: Int, onOpenDr
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Settings, null, tint = AppTextMuted, modifier = Modifier.size(17.dp))
+                Icon(RkrIcon.Settings.vector(), null, tint = AppTextMuted, modifier = Modifier.size(17.dp))
                 Text("Pengaturan", color = AppTextMuted, fontSize = 13.sp)
             }
+            DrawerProfileRow(profil, onProfile)
         }
     }
 }
@@ -121,7 +128,7 @@ private fun HomeDrawerRow(d: Draft, onClick: () -> Unit, onDelete: () -> Unit, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(Icons.Default.Edit, null, tint = AppTextMuted, modifier = Modifier.size(16.dp))
+        Icon(RkrIcon.Edit.vector(), null, tint = AppTextMuted, modifier = Modifier.size(16.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 preview, color = AppText, fontSize = 13.5.sp, maxLines = 1,
@@ -133,18 +140,52 @@ private fun HomeDrawerRow(d: Draft, onClick: () -> Unit, onDelete: () -> Unit, o
             expanded = menuExpanded,
             onExpandedChange = { menuExpanded = it },
             actions = listOf(
-                CardMenuAction("Dibuat $createdDate", Icons.Default.CalendarToday, enabled = false, onClick = {}),
+                CardMenuAction("Dibuat $createdDate", RkrIcon.Calendar.vector(), enabled = false, onClick = {}),
                 // [BARU, 18 Okt — masukan William: "siapkan juga pemindahan custom jadi user
                 // bisa pindahin itu sesuka hati"] Entry point pemindahan MANUAL — beda dari
                 // saran otomatis (ekosistem draft), ini user yang milih sendiri Ruang Kerja
                 // tujuannya, kapan aja, gak harus nunggu ada kecocokan kata kunci dulu.
                 // Icons.Default.Folder dipilih (bukan ikon panah/"move") biar aman dari resiko
                 // mismatch namespace AutoMirrored kayak yang sempat bikin build gagal sebelumnya.
-                CardMenuAction("Pindahkan", Icons.Default.Folder, onClick = onMove),
+                CardMenuAction("Pindahkan", RkrIcon.Folder.vector(), onClick = onMove),
                 // [BARU, 27 Nov] Satu-satunya jalan menandai draft sebagai Favorit.
-                CardMenuAction(if (d.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (d.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = onToggleFavorite),
-                CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
+                CardMenuAction(if (d.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", RkrIcon.Favorite.vector(), onClick = onToggleFavorite),
+                CardMenuAction("Hapus", RkrIcon.Delete.vector(), danger = true, onClick = onDelete)
             )
         )
+    }
+}
+
+/**
+ * [BARU, 6 Des — v2.2.111] Baris profil di drawer: foto dan nama akun yang sedang masuk, ketuk untuk membuka halaman Akun.
+ * Belum masuk: ikon akun dengan "Akun" dan ajakan masuk.
+ */
+@Composable
+private fun DrawerProfileRow(profil: ProfilRingkas, onClick: () -> Unit) {
+    val user by profil.currentUser.collectAsStateWithLifecycle()
+    val profile by profil.profile.collectAsStateWithLifecycle()
+    val avatar by profil.avatar.collectAsStateWithLifecycle()
+    val email = user?.email
+    val title = when {
+        user == null -> "Akun"
+        !profile?.displayName.isNullOrBlank() -> profile?.displayName.orEmpty()
+        else -> email ?: "Akun"
+    }
+    val subtitle = if (user == null) "Belum masuk" else email
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        ProfileAvatar(avatar, profile?.displayName, email, size = 32.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = AppText, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null && subtitle != title) {
+                Text(subtitle, color = AppTextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

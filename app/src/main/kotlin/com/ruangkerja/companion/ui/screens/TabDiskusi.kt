@@ -8,10 +8,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -25,6 +21,7 @@ import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import kotlinx.coroutines.flow.StateFlow
+import com.ruangkerja.companion.ui.assets.*
 
 // ── TAB: DISKUSI ──────────────────────────────────────────
 // [BARU, 13 Nov] Label tampilan level thinking — dipisah dari nilai yang dikirim ke server
@@ -75,7 +72,7 @@ private fun rememberRevealedText(fullText: String, isStreaming: Boolean): String
 
 /**
  * [BARU, 30 Nov — audit SOLID ISP] Seluruh yang dibutuhkan tab Diskusi dari luar: lima aliran state dan enam aksi.
- * Dibuat dari AppViewModel di ChapterDetailScreen; tab ini tidak mengenal AppViewModel.
+ * Dibuat dari AppViewModel di MainActivity (lewat ChapterDetailUi); tab ini tidak mengenal AppViewModel.
  */
 internal class DiskusiUi(
     val messages: StateFlow<List<ChatMsg>>,
@@ -142,14 +139,14 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
         ) {
             Box {
                 TextButton(onClick = { showHistory = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Icon(Icons.Outlined.History, null, modifier = Modifier.size(15.dp), tint = AppTextMuted)
+                    Icon(RkrIcon.Activity.vector(), null, modifier = Modifier.size(15.dp), tint = AppTextMuted)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         threads.find { it.id == activeThreadId }?.title ?: "Percakapan baru",
                         color = AppTextMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 130.dp)
                     )
-                    Icon(Icons.Default.ArrowDropDown, null, modifier = Modifier.size(16.dp), tint = AppTextDim)
+                    Icon(RkrIcon.ChevronDown.vector(), null, modifier = Modifier.size(16.dp), tint = AppTextDim)
                 }
                 DropdownMenu(expanded = showHistory, onDismissRequest = { showHistory = false }) {
                     DropdownMenuItem(
@@ -168,7 +165,7 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
                             onClick = { diskusi.onSelectThread(t.id); showHistory = false },
                             trailingIcon = {
                                 IconButton(onClick = { diskusi.onDeleteThread(t.id) }, modifier = Modifier.size(22.dp)) {
-                                    Icon(Icons.Outlined.Delete, "Hapus percakapan", modifier = Modifier.size(15.dp), tint = AppTextDim)
+                                    Icon(RkrIcon.Delete.vector(), "Hapus percakapan", modifier = Modifier.size(15.dp), tint = AppTextDim)
                                 }
                             }
                         )
@@ -182,7 +179,7 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
                     // [CATATAN] AutoAwesome dipilih (bukan ikon "otak"/psikologi yang kurang
                     // pasti ada di paket material-icons-extended) — juga konsisten sama ikon
                     // tombol "Bantu" AI yang sudah ada di TabFlashcard/TabRingkasan.
-                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(14.dp)) }
+                    leadingIcon = { Icon(RkrIcon.Sparkles.vector(), null, modifier = Modifier.size(14.dp)) }
                 )
                 DropdownMenu(expanded = showThinkingMenu, onDismissRequest = { showThinkingMenu = false }) {
                     listOf(null, "low", "medium", "high").forEach { lvl ->
@@ -190,7 +187,7 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
                             text = { Text(thinkingLevelLabel(lvl)) },
                             onClick = { diskusi.onSetThinkingLevel(lvl); showThinkingMenu = false },
                             trailingIcon = if (lvl == thinkingLevel) {
-                                { Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp), tint = AppAccent) }
+                                { Icon(RkrIcon.Check.vector(), null, modifier = Modifier.size(15.dp), tint = AppAccent) }
                             } else null
                         )
                     }
@@ -212,7 +209,7 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
         if (msgs.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp).emptyEntrance()) {
-                    EmptyIconBadge(Icons.Outlined.ChatBubbleOutline, size = 56)
+                    RkrIllustrationImage(RkrIllustration.EmptyChat, Modifier.size(150.dp, 120.dp))
                     Spacer(Modifier.height(14.dp))
                     Text("Tanyakan sesuatu tentang ${ch.name}", color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(4.dp))
@@ -291,14 +288,14 @@ internal fun TabDiskusi(ch: Chapter, diskusi: DiskusiUi) {
                     onClick = { diskusi.onCancel() },
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(AppBgMuted)
                 ) {
-                    Icon(Icons.Filled.Stop, "Hentikan", tint = MaterialTheme.colorScheme.onSurface)
+                    Icon(RkrIcon.Stop.vector(), "Hentikan", tint = MaterialTheme.colorScheme.onSurface)
                 }
             } else {
                 IconButton(
                     onClick = { if (input.isNotBlank()) { diskusi.onSend(input.trim(), ch.id, ch.summary); input = "" } },
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (input.isNotBlank()) AppAccent else AppBgMuted)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Kirim", tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else AppTextDim)
+                    Icon(RkrIcon.Send.vector(), "Kirim", tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else AppTextDim)
                 }
             }
         }

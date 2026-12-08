@@ -2,7 +2,7 @@ package com.ruangkerja.companion.network
 
 import android.content.Context
 import com.ruangkerja.companion.BuildConfig
-import com.ruangkerja.companion.auth.SupabaseAuthManager
+import com.ruangkerja.companion.auth.AuthSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +83,8 @@ import com.ruangkerja.companion.util.AppJson
  */
 class AiProxyClient(
     context: Context,
+    // [UBAH, 4 Des — audit SOLID DIP, langkah 5] Sesi login disuntik lewat antarmuka, bukan membaca object SupabaseAuthManager.
+    private val auth: AuthSession,
     // [UBAH, 30 Nov — audit SOLID DIP] Klien HTTP disuntik lewat konstruktor (default: HttpClients.ai).
     private val client: OkHttpClient = HttpClients.ai
 ) : PromptedAiBackend() {
@@ -182,7 +184,7 @@ class AiProxyClient(
         val key = BuildConfig.SUPABASE_ANON_KEY.trim()
         if (supabaseBaseUrl().isEmpty() || key.isBlank())
             throw AiException(AiFailure.CONFIG, "Layanan AI bawaan belum dikonfigurasi pada aplikasi ini.")
-        val accessToken = SupabaseAuthManager.currentUser.value?.accessToken
+        val accessToken = auth.currentUser.value?.accessToken
             ?: throw AiException(
                 AiFailure.LOGIN_REQUIRED,
                 "Fitur AI bawaan sekarang butuh masuk (login) dulu dengan akun Google — buka " +

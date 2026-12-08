@@ -1,6 +1,6 @@
 # Arsitektur Ruang Kerja Ringkas
 
-Dokumen ini menjelaskan **keadaan kode saat ini** (per 1 Desember 2026, versi 2.2.89). Riwayat perubahan ada di [`CHANGELOG.md`](../CHANGELOG.md); alasan keputusan desain ada di [`KEPUTUSAN.md`](KEPUTUSAN.md); dua subsistem besar punya dokumen sendiri: [`ARSITEKTUR_EDITOR.md`](../app/src/main/kotlin/com/ruangkerja/companion/editor/ARSITEKTUR_EDITOR.md) dan [`MINDMAP.md`](../app/src/main/kotlin/com/ruangkerja/companion/util/MINDMAP.md).
+Dokumen ini menjelaskan **keadaan kode saat ini** (per 2 Desember 2026, versi 2.2.94). Riwayat perubahan ada di [`CHANGELOG.md`](../CHANGELOG.md); alasan keputusan desain ada di [`KEPUTUSAN.md`](KEPUTUSAN.md); dua subsistem besar punya dokumen sendiri: [`ARSITEKTUR_EDITOR.md`](../app/src/main/kotlin/com/ruangkerja/companion/editor/ARSITEKTUR_EDITOR.md) dan [`MINDMAP.md`](../app/src/main/kotlin/com/ruangkerja/companion/util/MINDMAP.md).
 
 ## 1. Gambaran
 
@@ -12,7 +12,7 @@ Aplikasi Android (Kotlin, Jetpack Compose, Material 3) satu modul `app`, paket d
 UI (ui/screens, ui/components)
    │  state: StateFlow            aksi: lambda / kelas aksi kecil
    ▼
-AppViewModel  — fasad tipis (±540 baris), merakit controller
+AppViewModel  — fasad tipis (±540 baris), merakit controller; objek konkret diambil dari AppContainer
    │
    ▼
 Controller per domain (viewmodel/*Controller.kt)
@@ -26,18 +26,19 @@ SyncManager ──► Supabase (opsional)                     │         └─
                                          WebContentExtractor ◄─ JinaExtractor (impor URL)
 ```
 
-Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu klien dasar, tiga turunan dengan batas waktu berbeda) dan `util/AppJson.kt`.
+Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu klien dasar, empat turunan dengan batas waktu berbeda) dan `util/AppJson.kt`.
 
 ## 3. Paket
 
 | Paket | Isi | Berkas / baris |
 |---|---|---|
-| (akar) | `MainActivity` (navigasi, dialog tingkat akar, komposisi aplikasi) | 1 / 553 |
-| `viewmodel` | `AppViewModel` (fasad) dan 16 controller domain | 17 / 2529 |
-| `data` | `AppRepository` (satu pintu data, termasuk hapus bertingkat) | 1 / 348 |
+| (akar) | `MainActivity` (komposisi aplikasi), `AppNavRoutes` (rute NavHost), `AppNavigation` (tab dan bilah bawah), `AppRootDialogs` (dialog tingkat akar), `RkrApplication` dan `AppContainer` (composition root) | 6 / ±900 |
+| `viewmodel` | `AppViewModel` (fasad) dan 17 controller domain | 18 / 2755 |
+| `data` | `AppRepository` (satu pintu data, termasuk hapus bertingkat) dan antarmuka peran (`RepositoryRoles.kt`) | 2 / ±450 |
 | `data/db` | `Entities`, `LocalStorage`, `JsonFileStore`, model Mind Map | 4 / 824 |
-| `data/sync` | `SyncManager`, `SyncMetaStore`, model sinkron | 3 / 600 |
-| `network` | `AiEngine` dan backend AI, `HttpClients`, Jina, kalender | 15 / 1934 |
+| `data/profile` | Profil pengguna: model dan aturan nama (`ProfileModels`), `ProfileStore` (Supabase `profiles`), `ProfileCache`, `AvatarLoader` | 4 / ±290 |
+| `data/sync` | `SyncManager`, `SyncSteps` (satu langkah per entitas), `SyncMetaStore`, kontrak sinkron (`CloudSync`), model sinkron | 5 / ±700 |
+| `network` | `AiEngine`, antarmuka peran AI, backend AI, `HttpClients`, Jina, kalender | 16 / ±1990 |
 | `auth` | Login Supabase/Google, otorisasi Google Calendar | 2 / 302 |
 | `editor` | Editor blok (`core`, `commands`, `controller`) | 4 / 561 (controller) |
 | `rag` | Pemotongan teks dan pengambilan potongan | 1 / 149 |
@@ -45,9 +46,10 @@ Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu 
 | `report` | Pembuat laporan PDF | 1 / 459 |
 | `notification` | Receiver pengingat, saran draft, boot | 5 / 393 |
 | `util` | Tanggal, Markdown, Mind Map (codec/parser/ops), pencocok draft, `AppJson` | 14 / 1561 |
-| `ui/screens` | 19 layar dan tab | 19 / 6565 |
-| `ui/components` | Komponen bersama, editor Compose, renderer Markdown | 10 / 3034 |
+| `ui/screens` | Layar, tab, dan bagian layar (termasuk `AkunScreen`) | 28 / ±7250 |
+| `ui/components` | Komponen bersama, editor Compose, renderer Markdown, `ProfileAvatar` | 14 / ±3210 |
 | `ui/theme` | Warna, tema, tipografi | 5 / 346 |
+| `ui/assets` | Katalog aset RKR: ikon, ilustrasi Empty State (diwarnai ulang dari token tema), Content Preview | 5 / 289 |
 
 ## 4. Controller domain
 
@@ -67,6 +69,7 @@ Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu 
 | `PreferencesController` | Tema, aksen, bahasa, layout, notifikasi |
 | `ExportController` | Ekspor, restore, laporan PDF |
 | `AccountSyncController` | Login, sinkron cloud, deteksi akun berbeda |
+| `ProfileController` | Nama tampilan (disimpan di server), foto, nama depan untuk sapaan dan Diskusi (K-34, K-35) |
 
 `selectChapter()` dan `clearTransientState()` tetap di `AppViewModel` karena mengoordinasi beberapa domain.
 
@@ -77,6 +80,8 @@ Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu 
 - Berkas: `workspaces.json`, `chapters.json`, `materials.json`, `tasks.json`, `drafts.json`, `flashcards.json`, `schedule_entries.json`, `suggestions.json`, `chat_threads.json`, `chat_messages.json`, `chunks.json` (embedding RAG).
 - Penulisan atomik: tulis ke `.tmp` lalu `rename()`; berkas yang gagal di-parse dipindah ke karantina, tidak ditimpa.
 - Semua fungsi tulis `LocalStorage` berjalan di bawah satu `Mutex` (`mutate`); pembacaan tidak dikunci.
+- Kegagalan menulis tidak melempar, tetapi dilaporkan lewat `JsonFileStore.failures` (diteruskan ke `AppViewModel.storageWriteFailures`; `MainActivity` menampilkan pesan, paling sering sekali tiap 15 detik). Memori tetap diperbarui (K-30).
+- Hapus Bab dan hapus Ruang Kerja menulis data anak lebih dulu dan induk terakhir, dan berhenti di kegagalan pertama; menghapus ulang menuntaskan sisanya.
 - Penulisan pesan Diskusi saat streaming dibatasi (paling cepat tiap 700 ms; pasti saat selesai, gagal, atau dibatalkan).
 - Hanya lokal (tidak ikut sinkron): jadwal rutin, Diskusi, saran draft, potongan RAG, status `favorited`.
 
@@ -95,16 +100,16 @@ Klien HTTP dan konfigurasi Json dipakai bersama: `network/HttpClients.kt` (satu 
 
 | Prinsip | Status | Catatan |
 |---|---|---|
-| S | Baik | `AppViewModel` 1632 → ±540 baris; 16 controller. Sisa: berkas UI besar (`NotebookEditor`, `WorkspaceListScreen`, `TabMindMap`, `JadwalScreen`, `DraftEditor`, `SettingsScreen` masing-masing sekitar 600–720 baris). |
-| O | Cukup | Backend AI dapat ditambah lewat `AiBackend`; routing penyedia ada di server. |
+| S | Baik | `AppViewModel` 1632 → ±540 baris; 16 controller. Berkas UI besar sudah dipecah per tanggung jawab (v2.2.106 `NotebookEditor`; v2.2.108 `MainActivity` 750 → 255, `WorkspaceListScreen`, `TabMindMap`, `JadwalScreen`, `SettingsScreen`, `DraftEditor`, `CommonComponents`). Berkas Kotlin terbesar kini ±570 baris. Fungsi komposabel utama yang masih panjang (`WorkspaceListScreen`, `JadwalScreen`, `TabMindMap`, `RuangKerjaApp`) ditunda ke pekerjaan UI/UX. |
+| O | Baik (v2.2.109) | Backend AI dapat ditambah lewat `AiBackend`; routing penyedia ada di server. Daftar data lokal memakai `CrudStore` generik; entitas sinkron didaftarkan sebagai `SyncStep` di `data/sync/SyncSteps.kt`. Entitas baru = satu deklarasi `CrudStore` di `LocalStorage`, satu elemen di `syncSteps()`, dan satu pasang `applyRemote...` di `SyncLocalStore`. |
 | L | Tanpa pelanggaran yang diketahui | |
-| I | Setengah jalan | Layar kecil dan tab Catatan, Ringkasan, Flashcard, Diskusi, Aktivitas, Favorit sudah menerima state dan aksi, bukan `AppViewModel`. Masih menerima `vm`: `WorkspaceListScreen`, `SettingsScreen`, `WorkspaceDetailScreen`, `JadwalScreen`, `TabMindMap`, `TabMateri`, `ChapterDetailScreen`. |
-| D | Langkah 1 selesai | Klien HTTP dan Json tunggal serta klien disuntik lewat konstruktor. Belum: antarmuka peran untuk `AppRepository`, `LocalStorage` di balik antarmuka, composition root. Interface yang ada: `AiBackend`, `WebContentExtractor`. |
+| I | Selesai untuk UI (v2.2.101) | Layar kecil dan tab Catatan, Ringkasan, Materi, Flashcard, Diskusi, Aktivitas, Favorit, Mind Map, layar Jadwal, daftar Bab (`WorkspaceDetailScreen`), dan layar Editor Materi sudah menerima state dan aksi, bukan `AppViewModel`. `SettingsScreen` kini menerima paket kecil per grup (`SettingsTampilan`, `SettingsNotifikasi`, `SettingsData`) dan `AiSettings`; halaman Akun (`AkunScreen`, v2.2.111) menerima `ProfilUi` dan `AkunUi`, dan tampilan ringkas profil (header Beranda, menu samping, sapaan) menerima `ProfilRingkas`. Beranda (`WorkspaceListScreen`) menerima tiga paket (`DaftarRuangKerjaUi`, `BerandaDashboardUi`, `BerandaDraftUi`). `ChapterDetailScreen` menerima `ChapterDetailUi` (Bab, Materi, dan satu paket per tab). Tidak ada lagi layar atau tab di `ui/` yang menerima `AppViewModel`; perakitan paket ada di `MainActivity` (composition root). |
+| D | Langkah 4 selesai | Klien HTTP dan Json tunggal; klien disuntik lewat konstruktor; 12 controller bergantung pada antarmuka peran data (`data/RepositoryRoles.kt`) dan 6 controller AI pada antarmuka peran AI (`network/AiRoles.kt`); sinkron lewat `CloudSync`, `SyncLocalStore`, `SyncMetaStore`; sesi login lewat `AuthSession` (v2.2.102; `SyncManager`, `AccountSyncController`, `AiProxyClient`, `AiEngine` tidak lagi membaca `SupabaseAuthManager`), dan klien Postgrest disuntik ke `SyncManager` lewat fungsi. Composition root: `AppContainer` (malas) dimiliki `RkrApplication`, dan `AppViewModel` mengambil objek konkret dari sana (v2.2.105; sudah dikirim di v2.2.92 tetapi berkasnya belum terpasang di proyek). `AppRepository` bergantung pada antarmuka `LocalDataSource` (v2.2.103), bukan `LocalStorage`. `BootReceiver` dan `DraftSuggestionCheckReceiver` membaca data lewat `BackgroundDataReader` (v2.2.104), aturan keputusannya di `notification/ReceiverRules.kt`. Sisa DIP: keputusan soal `AppContainer` |
 
 ## 9. Pengujian
 
-`app/src/test`: `ChunkRetrievalTest` (pemotongan teks), `LocalStorageTest` (tulis atomik, karantina berkas rusak, tulis paralel, tulis tanpa persist), `HttpClientsTest` (batas waktu dan berbagi pool). Controller belum punya tes karena masih bergantung pada kelas konkret; itu tujuan langkah DIP berikutnya.
+`app/src/test`: `ChunkRetrievalTest` (pemotongan teks), `LocalStorageTest` (tulis atomik, karantina berkas rusak, tulis paralel, tulis tanpa persist), `WriteFailureTest` (kegagalan tulis dilaporkan, hapus bertingkat berhenti dan dapat diulang), `NotifyThrottleTest`, `CrudStoreTest` (operasi CRUD generik, urutan tulis, kegagalan tulis), `SyncStepsTest` (urutan dan pemetaan langkah sinkron), `HttpClientsTest` (batas waktu dan berbagi pool), `ScheduleControllerTest` dan `FlashcardControllerTest` (controller diuji dengan penyimpanan dan AI palsu). Controller lain kini dapat diuji dengan cara yang sama; tes tambahan belum ditulis.
 
 ## 10. Hal yang diketahui belum rapi
 
-Daftar lengkap dan urutan pengerjaan ada di [`audit/audit-solid-ulang-dan-lisensi-29nov2026.md`](audit/audit-solid-ulang-dan-lisensi-29nov2026.md) dan [`audit/dip-lapis-data-30nov2026.md`](audit/dip-lapis-data-30nov2026.md). Ringkasnya: `save()` menelan galat tulis; hapus bertingkat tidak atomik; `chunks.json` menyimpan embedding sebagai teks JSON dan ditulis ulang utuh; R8/minify belum aktif; `Block` dan `DraftBlock` duplikat; berkas Mind Map tersebar di tiga paket.
+Daftar lengkap dan urutan pengerjaan ada di [`audit/audit-solid-ulang-dan-lisensi-29nov2026.md`](audit/audit-solid-ulang-dan-lisensi-29nov2026.md) dan [`audit/dip-lapis-data-30nov2026.md`](audit/dip-lapis-data-30nov2026.md). Ringkasnya: `chunks.json` menyimpan embedding sebagai teks JSON dan ditulis ulang utuh; R8/minify belum aktif (K-33); belum ada hapus akun di dalam aplikasi (lihat [`audit/kesiapan-rilis-06des2026.md`](audit/kesiapan-rilis-06des2026.md)); berkas Mind Map tersebar di tiga paket.

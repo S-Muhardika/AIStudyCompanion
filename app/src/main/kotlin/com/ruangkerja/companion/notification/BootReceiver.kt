@@ -6,15 +6,16 @@ import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
-import com.ruangkerja.companion.data.db.Task
-import java.io.File
-import com.ruangkerja.companion.util.AppJson
+import com.ruangkerja.companion.data.db.FileBackgroundDataReader
 
 /**
  * AlarmManager di-clear tiap reboot HP — receiver ini nyalain ulang semua pengingat
  * tugas yang masih aktif & belum selesai begitu HP nyala lagi. Baca tasks.json
- * langsung (bukan lewat LocalStorage/ViewModel) biar cepat dan nggak gantung ke
- * lifecycle Activity yang belum tentu ada saat boot.
+ * lewat FileBackgroundDataReader (bukan lewat LocalStorage/ViewModel) biar cepat dan
+ * nggak gantung ke lifecycle Activity yang belum tentu ada saat boot.
+ * [UBAH, 4 Des — audit SOLID DIP, langkah 7] Dulu receiver ini membuka tasks.json dan
+ * mendekodenya sendiri; kini lewat pembaca baca-saja, dan aturan "tugas mana yang
+ * dipasang ulang" ada di tasksToRearm (ReceiverRules.kt).
  */
 class BootReceiver : BroadcastReceiver() {
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
@@ -24,13 +25,10 @@ class BootReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         GlobalScope.launch(Dispatchers.IO) {
             try {
-                val file = File(appContext.filesDir, "tasks.json")
-                if (file.exists()) {
-                    val json = AppJson
-                    val tasks: List<Task> = json.decodeFromString(file.readText())
-                    tasks.filter { it.reminderEnabled && it.status != 2 }
-                        .forEach { NotificationHelper.scheduleReminder(appContext, it) }
-                }
+                // tasks() melempar bila tasks.json rusak; perilaku lama dipertahankan: pengecualian ditangkap di
+                // catch bawah dan pemasangan ulang pengingat harian/saran di bawah ikut terlewat.
+                tasksToRearm(FileBackgroundDataReader(appContext.filesDir).tasks())
+                    .forEach { NotificationHelper.scheduleReminder(appContext, it) }
                 val prefs = appContext.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
                 if (prefs.getBoolean("daily_reminder_enabled", false)) {
                     NotificationHelper.scheduleDailyCheck(appContext)

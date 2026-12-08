@@ -11,11 +11,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import java.io.File
 import com.ruangkerja.companion.util.AppJson
 
-class LocalStorage(context: Context) {
+// [UBAH, 4 Des — audit SOLID DIP, langkah 6] Mengimplementasikan [LocalDataSource], satu-satunya yang dikenal
+// AppRepository. Isi tiap fungsi tidak berubah; hanya `override` ditambahkan. Nilai bawaan `persist = true` pada
+// updateChatMessage pindah ke antarmuka (Kotlin melarang nilai bawaan pada override).
+class LocalStorage(context: Context) : LocalDataSource {
 
     private val dir  = context.filesDir
     private val json = AppJson
@@ -29,6 +30,7 @@ class LocalStorage(context: Context) {
     // dkk (dulu method privat sendiri) jadi `fileStore.save(...)` dkk (dulu delegasi ke member
     // baru ini). Trio CRUD per entity (insert/update/delete tiap Workspace/Chapter/dkk) TIDAK
     // DISENTUH SAMA SEKALI — itu scope Kelompok C (CrudStore<T> generik), BUKAN ronde ini.
+    // [SELESAI, 5 Des — audit SOLID OCP] Kelompok C kini dikerjakan: trio CRUD memakai CrudStore (CrudStore.kt).
     // [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde Kelompok A — lihat CHANGELOG.
     //
     // [PENTING] Dideklarasikan DI SINI (sebelum ioScope/coreJob/heavyJob di bawah), BUKAN di
@@ -60,6 +62,20 @@ class LocalStorage(context: Context) {
     private suspend fun <T> mutate(block: suspend () -> T): T =
         withContext(Dispatchers.IO) { writeLock.withLock { block() } }
 
+    // [BARU, 5 Des — audit fondasi data] Langkah penghapusan bertingkat: tulis berkas dulu, baru ubah memori, dan
+    // beri tahu pemanggil bila penulisan gagal supaya rangkaian bisa berhenti (`&&`). Memori hanya berubah untuk
+    // langkah yang benar-benar sudah tertulis, jadi memori dan disk tidak pernah berselisih di tengah rangkaian.
+    private inline fun <reified T> commit(filename: String, list: List<T>, onSaved: (List<T>) -> Unit): Boolean {
+        if (!fileStore.saveChecked(filename, list)) return false
+        onSaved(list)
+        return true
+    }
+    private inline fun <reified T> commitValue(filename: String, value: T, onSaved: (T) -> Unit): Boolean {
+        if (!fileStore.saveValueChecked(filename, value)) return false
+        onSaved(value)
+        return true
+    }
+
     private val _workspaces = MutableStateFlow<List<Workspace>>(emptyList())
     private val _chapters   = MutableStateFlow<List<Chapter>>(emptyList())
     private val _materials  = MutableStateFlow<List<Material>>(emptyList())
@@ -88,11 +104,29 @@ class LocalStorage(context: Context) {
     private val _chatThreads = MutableStateFlow<List<ChatThread>>(emptyList())
     private val _chatMessages = MutableStateFlow<List<ChatMsg>>(emptyList())
 
+    // [BARU, 5 Des — audit SOLID OCP] Operasi CRUD generik per daftar (lihat CrudStore.kt). Entitas baru = satu baris
+    // `store(...)` di sini + `_xxx` di atas + pemuatan awal; tidak ada lagi pola baca-hitung-tulis yang disalin.
+    private inline fun <reified T : Any> store(filename: String, state: MutableStateFlow<List<T>>, noinline idOf: (T) -> String) =
+        CrudStore(state, idOf) { fileStore.saveChecked(filename, it) }
+    private val workspacesStore = store("workspaces.json", _workspaces) { it.id }
+    private val chaptersStore = store("chapters.json", _chapters) { it.id }
+    private val materialsStore = store("materials.json", _materials) { it.id }
+    private val tasksStore = store("tasks.json", _tasks) { it.id }
+    private val draftsStore = store("drafts.json", _drafts) { it.id }
+    private val scheduleEntriesStore = store("schedule_entries.json", _scheduleEntries) { it.id }
+    private val chunksStore = store("chunks.json", _chunks) { it.id }
+    private val suggestionsStore = store("suggestions.json", _suggestions) { it.id }
+    private val chatThreadsStore = store("chat_threads.json", _chatThreads) { it.id }
+    private val chatMessagesStore = store("chat_messages.json", _chatMessages) { it.id }
+
     // Dipakai UI (lewat AppRepository/AppViewModel) buat nampilin loading state
     // yang jujur, alih-alih "Belum ada Ruang Kerja" yang sekilas nongol duluan
     // padahal datanya masih dibaca dari disk.
     private val _isReady = MutableStateFlow(false)
-    val isReady: Flow<Boolean> = _isReady
+    override val isReady: Flow<Boolean> = _isReady
+
+    // [BARU, 5 Des — audit fondasi data] Kegagalan menulis berkas dilaporkan ke atas (lihat JsonFileStore.failures).
+    override val writeFailures: Flow<WriteFailure> = fileStore.failures
 
     // [OPTIMASI STARTUP] Sebelumnya SATU initJob nunggu SEMUA 7 file, termasuk chunks.json
     // (chunk + embedding RAG buat "Diskusi") yang bisa membengkak jauh lebih besar dari file
@@ -171,26 +205,25 @@ class LocalStorage(context: Context) {
      * kebaca, bukan cuma yang "inti"). */
     private suspend fun readyHeavy() { coreJob.await(); heavyJob.await() }
 
-    suspend fun awaitFullyLoaded() = readyHeavy()
+    override suspend fun awaitFullyLoaded() = readyHeavy()
 
     // Ekspor — snapshot SEMUA data lintas workspace, dipakai fitur Ekspor Data di Pengaturan
-    fun allWorkspacesOnce(): List<Workspace> = _workspaces.value
-    fun allChaptersOnce(): List<Chapter> = _chapters.value
-    fun allMaterialsOnce(): List<Material> = _materials.value
-    fun allTasksOnce(): List<Task> = _tasks.value
+    override fun allWorkspacesOnce(): List<Workspace> = _workspaces.value
+    override fun allChaptersOnce(): List<Chapter> = _chapters.value
+    override fun allMaterialsOnce(): List<Material> = _materials.value
+    override fun allTasksOnce(): List<Task> = _tasks.value
     // [BARU] Dipakai SyncManager buat push — perlu tau SEMUA chapter yang punya flashcard
     // (termasuk yang disimpan SEBELUM fitur sync ini ada), bukan cuma satu chapterId spesifik
     // kayak flashcardsOnce(chId).
-    fun allFlashcardSetsOnce(): Map<String, List<FlashcardData>> = _flashcardMap.value
+    override fun allFlashcardSetsOnce(): Map<String, List<FlashcardData>> = _flashcardMap.value
 
     // Workspace
-    fun workspacesFlow(): Flow<List<Workspace>> = _workspaces.map { it.sortedWith(compareByDescending<Workspace> { w -> w.pinned }.thenBy { w -> w.createdAt }) }
-    suspend fun insertWorkspace(w: Workspace) = mutate {
+    override fun workspacesFlow(): Flow<List<Workspace>> = _workspaces.map { it.sortedWith(compareByDescending<Workspace> { w -> w.pinned }.thenBy { w -> w.createdAt }) }
+    override suspend fun insertWorkspace(w: Workspace) = mutate {
         ready()
-        val u = _workspaces.value.filter { it.id != w.id } + w
-        fileStore.save("workspaces.json", u); _workspaces.value = u
+        workspacesStore.insertReplacing(w)
     }
-    suspend fun deleteWorkspace(id: String) = mutate {
+    override suspend fun deleteWorkspace(id: String) { mutate {
         readyHeavy() // nyentuh _chunks & _flashcardMap juga, bukan cuma data "inti"
         val chIds = _chapters.value.filter { it.workspaceId == id }.map { it.id }.toSet()
         val mats = _materials.value.filter { it.chapterId !in chIds }
@@ -213,34 +246,37 @@ class LocalStorage(context: Context) {
         val threadIdsGone = _chatThreads.value.filter { it.chapterId in chIds }.map { it.id }.toSet()
         val threads = _chatThreads.value.filter { it.chapterId !in chIds }
         val msgs = _chatMessages.value.filter { it.threadId !in threadIdsGone }
-        fileStore.save("materials.json", mats); _materials.value = mats
-        fileStore.save("chapters.json", chs); _chapters.value = chs
-        fileStore.save("workspaces.json", wss); _workspaces.value = wss
-        fileStore.save("chunks.json", chunks); _chunks.value = chunks
-        fileStore.save("tasks.json", tasksFixed); _tasks.value = tasksFixed
-        fileStore.save("chat_threads.json", threads); _chatThreads.value = threads
-        fileStore.save("chat_messages.json", msgs); _chatMessages.value = msgs
-        fileStore.writeAtomic(File(dir, "flashcards.json"), json.encodeToString(flashcards)); _flashcardMap.value = flashcards
-    }
+        // [UBAH, 5 Des — audit fondasi data] Urutan tulis: data anak dulu, induk TERAKHIR (chapters.json lalu
+        // workspaces.json), dan berhenti di kegagalan pertama. Sebelumnya workspaces.json ditulis di urutan ketiga
+        // dan tiap kegagalan diabaikan, sehingga kegagalan di tengah bisa meninggalkan chunk, flashcard, atau
+        // percakapan yatim (flashcard yatim pernah membuat sinkron menabrak foreign key). Kini kegagalan di tengah
+        // meninggalkan Ruang Kerja beserta sisa isinya; menghapus ulang menyelesaikannya.
+        commit("chunks.json", chunks) { _chunks.value = it } &&
+            commit("chat_messages.json", msgs) { _chatMessages.value = it } &&
+            commit("chat_threads.json", threads) { _chatThreads.value = it } &&
+            commitValue("flashcards.json", flashcards) { _flashcardMap.value = it } &&
+            commit("materials.json", mats) { _materials.value = it } &&
+            commit("tasks.json", tasksFixed) { _tasks.value = it } &&
+            commit("chapters.json", chs) { _chapters.value = it } &&
+            commit("workspaces.json", wss) { _workspaces.value = it }
+    } }
 
     // Chapter
     // [BARU, 18 Nov — fitur "Favorit"] Versi GLOBAL dari chaptersFlow(wsId) di bawah, pola
     // persis allMaterialsFlow() di atas.
-    fun allChaptersFlow(): Flow<List<Chapter>> = _chapters
-    fun chaptersFlow(wsId: String): Flow<List<Chapter>> =
+    override fun allChaptersFlow(): Flow<List<Chapter>> = _chapters
+    override fun chaptersFlow(wsId: String): Flow<List<Chapter>> =
         _chapters.map { it.filter { c -> c.workspaceId == wsId }.sortedWith(compareBy({ it.orderIndex }, { it.createdAt })) }
-    suspend fun chapter(id: String): Chapter? { ready(); return _chapters.value.find { it.id == id } }
-    suspend fun insertChapter(c: Chapter) = mutate {
+    override suspend fun chapter(id: String): Chapter? { ready(); return _chapters.value.find { it.id == id } }
+    override suspend fun insertChapter(c: Chapter) = mutate {
         ready()
-        val u = _chapters.value.filter { it.id != c.id } + c
-        fileStore.save("chapters.json", u); _chapters.value = u
+        chaptersStore.insertReplacing(c)
     }
-    suspend fun updateChapter(c: Chapter) = mutate {
+    override suspend fun updateChapter(c: Chapter) = mutate {
         ready()
-        val u = _chapters.value.map { if (it.id == c.id) c else it }
-        fileStore.save("chapters.json", u); _chapters.value = u
+        chaptersStore.replace(c)
     }
-    suspend fun deleteChapter(id: String) = mutate {
+    override suspend fun deleteChapter(id: String) { mutate {
         readyHeavy() // nyentuh _chunks & _flashcardMap juga, bukan cuma data "inti"
         val mats = _materials.value.filter { it.chapterId != id }
         val chs  = _chapters.value.filter { it.id != id }
@@ -254,84 +290,78 @@ class LocalStorage(context: Context) {
         val threadIdsGone = _chatThreads.value.filter { it.chapterId == id }.map { it.id }.toSet()
         val threads = _chatThreads.value.filter { it.chapterId != id }
         val msgs = _chatMessages.value.filter { it.threadId !in threadIdsGone }
-        fileStore.save("materials.json", mats); _materials.value = mats
-        fileStore.save("chapters.json", chs); _chapters.value = chs
-        fileStore.save("chunks.json", chunks); _chunks.value = chunks
-        fileStore.save("chat_threads.json", threads); _chatThreads.value = threads
-        fileStore.save("chat_messages.json", msgs); _chatMessages.value = msgs
-        fileStore.writeAtomic(File(dir, "flashcards.json"), json.encodeToString(flashcards)); _flashcardMap.value = flashcards
-    }
-    suspend fun chapterCount(wsId: String): Int { ready(); return _chapters.value.count { it.workspaceId == wsId } }
+        // [UBAH, 5 Des — audit fondasi data] Anak dulu, induk (chapters.json) terakhir, berhenti di kegagalan pertama;
+        // alasannya sama dengan deleteWorkspace.
+        commit("chunks.json", chunks) { _chunks.value = it } &&
+            commit("chat_messages.json", msgs) { _chatMessages.value = it } &&
+            commit("chat_threads.json", threads) { _chatThreads.value = it } &&
+            commitValue("flashcards.json", flashcards) { _flashcardMap.value = it } &&
+            commit("materials.json", mats) { _materials.value = it } &&
+            commit("chapters.json", chs) { _chapters.value = it }
+    } }
+    override suspend fun chapterCount(wsId: String): Int { ready(); return _chapters.value.count { it.workspaceId == wsId } }
 
     // Material
     // [BARU, 18 Nov — "Materi Terbaru" di Beranda] Versi GLOBAL (lintas semua Bab/Workspace) dari
     // materialsFlow(chId) di bawah — cuma expose _materials apa adanya, urutan/filter diserahkan
     // ke pemanggil (AppViewModel). Nol logic loading baru, _materials udah ke-load dari coreJob.
-    fun allMaterialsFlow(): Flow<List<Material>> = _materials
-    fun materialsFlow(chId: String): Flow<List<Material>> = _materials.map { it.filter { m -> m.chapterId == chId }.sortedWith(compareByDescending<Material> { m -> m.pinned }.thenBy { m -> m.createdAt }) }
-    suspend fun materialsOnce(chId: String): List<Material> { ready(); return _materials.value.filter { it.chapterId == chId }.sortedBy { it.createdAt } }
-    suspend fun insertMaterial(m: Material) = mutate {
+    override fun allMaterialsFlow(): Flow<List<Material>> = _materials
+    override fun materialsFlow(chId: String): Flow<List<Material>> = _materials.map { it.filter { m -> m.chapterId == chId }.sortedWith(compareByDescending<Material> { m -> m.pinned }.thenBy { m -> m.createdAt }) }
+    override suspend fun materialsOnce(chId: String): List<Material> { ready(); return _materials.value.filter { it.chapterId == chId }.sortedBy { it.createdAt } }
+    override suspend fun insertMaterial(m: Material) = mutate {
         ready()
-        val u = _materials.value + m; fileStore.save("materials.json", u); _materials.value = u
+        materialsStore.append(m)
     }
-    suspend fun updateMaterial(m: Material) = mutate {
+    override suspend fun updateMaterial(m: Material) = mutate {
         ready()
-        val exists = _materials.value.any { it.id == m.id }
-        val u = if (exists) _materials.value.map { if (it.id == m.id) m else it } else _materials.value + m
-        fileStore.save("materials.json", u); _materials.value = u
+        materialsStore.upsert(m)
     }
-    suspend fun deleteMaterial(id: String) = mutate {
+    override suspend fun deleteMaterial(id: String) = mutate {
         readyHeavy() // nyentuh _chunks juga
-        val u = _materials.value.filter { it.id != id }; fileStore.save("materials.json", u); _materials.value = u
-        val ck = _chunks.value.filter { it.materialId != id }; fileStore.save("chunks.json", ck); _chunks.value = ck
+        materialsStore.remove(id)
+        chunksStore.replaceAll(_chunks.value.filter { it.materialId != id })
     }
 
     // Chunk — pola beda dikit dari entity lain: "replace" (bukan insert/update terpisah)
     // karena tiap kali materi di-embed ulang, SEMUA chunk lama punya materi itu diganti utuh
     // (bukan di-merge satu-satu) — lebih sederhana & gak ada chunk basi ketinggalan kalau
     // materinya diedit sampe potongan-potongannya berubah semua.
-    fun chunksForChapter(chId: String): List<MaterialChunk> = _chunks.value.filter { it.chapterId == chId }
-    suspend fun replaceChunksForMaterial(materialId: String, newChunks: List<MaterialChunk>) = mutate {
+    override fun chunksForChapter(chId: String): List<MaterialChunk> = _chunks.value.filter { it.chapterId == chId }
+    override suspend fun replaceChunksForMaterial(materialId: String, newChunks: List<MaterialChunk>) = mutate {
         readyHeavy()
-        val u = _chunks.value.filter { it.materialId != materialId } + newChunks
-        fileStore.save("chunks.json", u); _chunks.value = u
+        chunksStore.replaceAll(_chunks.value.filter { it.materialId != materialId } + newChunks)
     }
 
     // Diskusi — thread + pesan percakapan. Lokal-only (lihat catatan Entities.kt), readyHeavy()
     // karena dimuat di heavyJob — pola sama persis seperti Chunk di atas (Flow + Once + insert).
-    fun chatThreadsFlow(chId: String): Flow<List<ChatThread>> =
+    override fun chatThreadsFlow(chId: String): Flow<List<ChatThread>> =
         _chatThreads.map { it.filter { t -> t.chapterId == chId }.sortedByDescending { t -> t.updatedAt } }
-    suspend fun chatThreadsOnce(chId: String): List<ChatThread> {
+    override suspend fun chatThreadsOnce(chId: String): List<ChatThread> {
         readyHeavy(); return _chatThreads.value.filter { it.chapterId == chId }.sortedByDescending { it.updatedAt }
     }
-    suspend fun insertChatThread(t: ChatThread) = mutate {
+    override suspend fun insertChatThread(t: ChatThread) = mutate {
         readyHeavy()
-        val u = _chatThreads.value.filter { it.id != t.id } + t
-        fileStore.save("chat_threads.json", u); _chatThreads.value = u
+        chatThreadsStore.insertReplacing(t)
     }
     /** Dipanggil tiap kali ada pesan baru masuk thread ini — supaya daftar riwayat (diurutkan
      *  updatedAt desc di atas) nunjukin percakapan yang baru DIPAKAI, bukan cuma yang baru DIBUAT. */
-    suspend fun touchChatThread(id: String, updatedAt: Long) = mutate {
+    override suspend fun touchChatThread(id: String, updatedAt: Long) = mutate {
         readyHeavy()
-        val u = _chatThreads.value.map { if (it.id == id) it.copy(updatedAt = updatedAt) else it }
-        fileStore.save("chat_threads.json", u); _chatThreads.value = u
+        chatThreadsStore.update(id) { it.copy(updatedAt = updatedAt) }
     }
-    suspend fun deleteChatThread(id: String) = mutate {
+    override suspend fun deleteChatThread(id: String) = mutate {
         readyHeavy()
-        val threads = _chatThreads.value.filter { it.id != id }
-        val msgs = _chatMessages.value.filter { it.threadId != id }
-        fileStore.save("chat_threads.json", threads); _chatThreads.value = threads
-        fileStore.save("chat_messages.json", msgs); _chatMessages.value = msgs
+        chatThreadsStore.remove(id)
+        chatMessagesStore.replaceAll(_chatMessages.value.filter { it.threadId != id })
     }
-    fun chatMessagesFlow(threadId: String): Flow<List<ChatMsg>> =
+    override fun chatMessagesFlow(threadId: String): Flow<List<ChatMsg>> =
         _chatMessages.map { it.filter { m -> m.threadId == threadId }.sortedBy { m -> m.createdAt } }
-    suspend fun chatMessagesOnce(threadId: String): List<ChatMsg> {
+    override suspend fun chatMessagesOnce(threadId: String): List<ChatMsg> {
         readyHeavy(); return _chatMessages.value.filter { it.threadId == threadId }.sortedBy { it.createdAt }
     }
-    suspend fun insertChatMessage(m: ChatMsg) = mutate {
+    override suspend fun insertChatMessage(m: ChatMsg) = mutate {
         readyHeavy()
-        val u = _chatMessages.value + m
-        fileStore.save("chat_messages.json", u); _chatMessages.value = u
+        chatMessagesStore.append(m)
     }
     // [BARU, 14-15 Nov — streaming native Diskusi] insertChatMessage() di atas PURE APPEND (tidak
     // pernah cek id sebelumnya) — sengaja TIDAK dipakai ulang buat update progres pesan yang
@@ -346,81 +376,78 @@ class LocalStorage(context: Context) {
     // TANPA menulis ulang seluruh chat_messages.json. Dipakai streaming Diskusi untuk potongan token di antara dua
     // checkpoint; DiskusiController memanggil lagi dengan persist = true (default) tiap ≥ ~700 ms dan pasti di status
     // akhir. Tulisan berikutnya dari fungsi lain mana pun membawa isi memori terbaru, jadi tidak ada yang tertinggal.
-    suspend fun updateChatMessage(m: ChatMsg, persist: Boolean = true) = mutate {
+    override suspend fun updateChatMessage(m: ChatMsg, persist: Boolean) = mutate {
         readyHeavy()
-        val exists = _chatMessages.value.any { it.id == m.id }
-        val u = if (exists) _chatMessages.value.map { if (it.id == m.id) m else it } else _chatMessages.value + m
-        if (persist) fileStore.save("chat_messages.json", u)
-        _chatMessages.value = u
+        chatMessagesStore.upsert(m, persist)
     }
 
     // Task
-    fun tasksFlow(): Flow<List<Task>> = _tasks
-    suspend fun insertTask(t: Task) = mutate {
+    override fun tasksFlow(): Flow<List<Task>> = _tasks
+    override suspend fun insertTask(t: Task) = mutate {
         ready()
-        val u = _tasks.value + t; fileStore.save("tasks.json", u); _tasks.value = u
+        tasksStore.append(t)
     }
-    suspend fun updateTask(t: Task) = mutate {
+    override suspend fun updateTask(t: Task) = mutate {
         ready()
-        val u = _tasks.value.map { if (it.id == t.id) t else it }; fileStore.save("tasks.json", u); _tasks.value = u
+        tasksStore.replace(t)
     }
-    suspend fun deleteTask(id: String) = mutate {
+    override suspend fun deleteTask(id: String) = mutate {
         ready()
-        val u = _tasks.value.filter { it.id != id }; fileStore.save("tasks.json", u); _tasks.value = u
+        tasksStore.remove(id)
     }
 
     // [BARU, 16 Nov] ScheduleEntry — "Jadwal Hari Ini", pola CRUD sama persis kayak Task di atas.
-    fun scheduleEntriesFlow(): Flow<List<ScheduleEntry>> = _scheduleEntries
-    suspend fun insertScheduleEntry(s: ScheduleEntry) = mutate {
+    override fun scheduleEntriesFlow(): Flow<List<ScheduleEntry>> = _scheduleEntries
+    override suspend fun insertScheduleEntry(s: ScheduleEntry) = mutate {
         ready()
-        val u = _scheduleEntries.value + s; fileStore.save("schedule_entries.json", u); _scheduleEntries.value = u
+        scheduleEntriesStore.append(s)
     }
-    suspend fun updateScheduleEntry(s: ScheduleEntry) = mutate {
+    override suspend fun updateScheduleEntry(s: ScheduleEntry) = mutate {
         ready()
-        val u = _scheduleEntries.value.map { if (it.id == s.id) s else it }; fileStore.save("schedule_entries.json", u); _scheduleEntries.value = u
+        scheduleEntriesStore.replace(s)
     }
-    suspend fun deleteScheduleEntry(id: String) = mutate {
+    override suspend fun deleteScheduleEntry(id: String) = mutate {
         ready()
-        val u = _scheduleEntries.value.filter { it.id != id }; fileStore.save("schedule_entries.json", u); _scheduleEntries.value = u
+        scheduleEntriesStore.remove(id)
     }
 
     // Draft — catatan cepat, gak terikat Workspace
-    fun draftsFlow(): Flow<List<Draft>> = _drafts.map { it.sortedByDescending { d -> d.updatedAt } }
-    suspend fun insertDraft(d: Draft) = mutate {
+    override fun draftsFlow(): Flow<List<Draft>> = _drafts.map { it.sortedByDescending { d -> d.updatedAt } }
+    override suspend fun insertDraft(d: Draft) = mutate {
         ready()
-        val u = _drafts.value + d; fileStore.save("drafts.json", u); _drafts.value = u
+        draftsStore.append(d)
     }
-    suspend fun updateDraft(d: Draft) = mutate {
+    override suspend fun updateDraft(d: Draft) = mutate {
         ready()
-        val u = _drafts.value.map { if (it.id == d.id) d else it }; fileStore.save("drafts.json", u); _drafts.value = u
+        draftsStore.replace(d)
     }
-    suspend fun deleteDraft(id: String) = mutate {
+    override suspend fun deleteDraft(id: String) = mutate {
         ready()
-        val u = _drafts.value.filter { it.id != id }; fileStore.save("drafts.json", u); _drafts.value = u
+        draftsStore.remove(id)
     }
 
     // [BARU, Fase 2 ekosistem draft] Notification Center — pola sama persis kayak Draft di
     // atas, cuma readyHeavy() (bukan ready()) karena ini dimuat di heavyJob.
-    fun suggestionsFlow(): Flow<List<DraftSuggestion>> = _suggestions.map { it.sortedByDescending { s -> s.updatedAt } }
-    suspend fun insertSuggestion(s: DraftSuggestion) = mutate {
+    override fun suggestionsFlow(): Flow<List<DraftSuggestion>> = _suggestions.map { it.sortedByDescending { s -> s.updatedAt } }
+    override suspend fun insertSuggestion(s: DraftSuggestion) = mutate {
         readyHeavy()
-        val u = _suggestions.value + s; fileStore.save("suggestions.json", u); _suggestions.value = u
+        suggestionsStore.append(s)
     }
-    suspend fun updateSuggestion(s: DraftSuggestion) = mutate {
+    override suspend fun updateSuggestion(s: DraftSuggestion) = mutate {
         readyHeavy()
-        val u = _suggestions.value.map { if (it.id == s.id) s else it }; fileStore.save("suggestions.json", u); _suggestions.value = u
+        suggestionsStore.replace(s)
     }
-    suspend fun deleteSuggestion(id: String) = mutate {
+    override suspend fun deleteSuggestion(id: String) = mutate {
         readyHeavy()
-        val u = _suggestions.value.filter { it.id != id }; fileStore.save("suggestions.json", u); _suggestions.value = u
+        suggestionsStore.remove(id)
     }
 
     // Flashcard
-    fun flashcardsOnce(chId: String): List<FlashcardData> = _flashcardMap.value[chId] ?: emptyList()
-    suspend fun saveFlashcards(chId: String, cards: List<FlashcardData>) = mutate {
+    override fun flashcardsOnce(chId: String): List<FlashcardData> = _flashcardMap.value[chId] ?: emptyList()
+    override suspend fun saveFlashcards(chId: String, cards: List<FlashcardData>) = mutate {
         readyHeavy()
         val u = _flashcardMap.value.toMutableMap().apply { put(chId, cards) }
-        fileStore.writeAtomic(File(dir, "flashcards.json"), json.encodeToString(u))
+        fileStore.saveValueChecked("flashcards.json", u)
         _flashcardMap.value = u
     }
 
@@ -430,22 +457,22 @@ class LocalStorage(context: Context) {
     // TIDAK lewat deleteWorkspace/deleteChapter/dkk satu-satu — itu masing-masing nyatet
     // tombstone yang di sini justru gak relevan (kita LAGI meninggalkan sesi akun lama
     // sepenuhnya, bukan mau bilang ke akun lama "ini dihapus").
-    suspend fun wipeAllLocalData() = mutate {
+    override suspend fun wipeAllLocalData() = mutate {
         readyHeavy()
-        _workspaces.value = emptyList(); fileStore.save("workspaces.json", emptyList<Workspace>())
-        _chapters.value = emptyList(); fileStore.save("chapters.json", emptyList<Chapter>())
-        _materials.value = emptyList(); fileStore.save("materials.json", emptyList<Material>())
-        _tasks.value = emptyList(); fileStore.save("tasks.json", emptyList<Task>())
+        workspacesStore.clear()
+        chaptersStore.clear()
+        materialsStore.clear()
+        tasksStore.clear()
         // [BARU, 16 Nov] Jadwal ikut dibersihkan juga pas ganti akun — sama alasannya kayak
         // data "inti" lain di atas (tasks/drafts/dkk), biar gak kebawa ke akun baru di HP yang sama.
-        _scheduleEntries.value = emptyList(); fileStore.save("schedule_entries.json", emptyList<ScheduleEntry>())
-        _drafts.value = emptyList(); fileStore.save("drafts.json", emptyList<Draft>())
-        _flashcardMap.value = emptyMap(); fileStore.writeAtomic(File(dir, "flashcards.json"), json.encodeToString(_flashcardMap.value))
-        _chunks.value = emptyList(); fileStore.save("chunks.json", emptyList<MaterialChunk>())
+        scheduleEntriesStore.clear()
+        draftsStore.clear()
+        _flashcardMap.value = emptyMap(); fileStore.saveValueChecked("flashcards.json", _flashcardMap.value)
+        chunksStore.clear()
         // [BARU, 13 Nov] Thread+pesan Diskusi juga HARUS ikut bersih pas ganti akun — kalau
         // kelewat, user yang baru login bisa lihat riwayat chat akun SEBELUMNYA di HP yang sama
         // (persis kelas bug yang jadi alasan fungsi wipeAllLocalData() ini ada sama sekali).
-        _chatThreads.value = emptyList(); fileStore.save("chat_threads.json", emptyList<ChatThread>())
-        _chatMessages.value = emptyList(); fileStore.save("chat_messages.json", emptyList<ChatMsg>())
+        chatThreadsStore.clear()
+        chatMessagesStore.clear()
     }
 }

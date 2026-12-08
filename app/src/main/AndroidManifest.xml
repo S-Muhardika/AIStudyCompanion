@@ -14,6 +14,7 @@
         android:required="false" />
 
     <application
+        android:name=".RkrApplication"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -30,6 +31,26 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+
+        </activity>
+
+        <!-- [BARU, 8 Des — v2.2.118, login baru] Pintu deep link login (OAuth, konfirmasi email, atur ulang kata sandi).
+             scheme dan host harus sama dengan AuthLinks.kt dan Redirect URLs di dashboard Supabase. Tanpa tampilan. -->
+        <activity
+            android:name=".auth.AuthCallbackActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.ruangkerja.companion"
+                    android:host="login-callback" />
             </intent-filter>
 
         </activity>

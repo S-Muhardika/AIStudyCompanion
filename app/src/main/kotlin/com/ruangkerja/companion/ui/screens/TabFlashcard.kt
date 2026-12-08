@@ -4,9 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -20,6 +17,7 @@ import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.viewmodel.AiState
 import kotlinx.coroutines.flow.StateFlow
+import com.ruangkerja.companion.ui.assets.*
 
 // ── TAB: FLASHCARD ────────────────────────────────────────
 @Composable
@@ -52,10 +50,10 @@ internal fun TabFlashcard(
                     if (ch.summary != null) {
                         OutlinedButton(onClick = onGenerate, modifier = Modifier.weight(1f), enabled = !loading, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, AppBorder), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTextMuted)) {
                             if (loading) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = AppAccent)
-                            else { Icon(Icons.Default.AutoAwesome, null, Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)); Text("Bantu", fontSize = 12.sp) }
+                            else { Icon(RkrIcon.Sparkles.vector(), null, Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)); Text("Bantu", fontSize = 12.sp) }
                         }
                     }
-                    PrimaryBtn("Tambah", { if (front.isNotBlank() && back.isNotBlank()) { onAdd(front.trim(), back.trim()); front = ""; back = "" } }, Modifier.weight(2f), enabled = front.isNotBlank() && back.isNotBlank(), icon = Icons.Default.Add)
+                    PrimaryBtn("Tambah", { if (front.isNotBlank() && back.isNotBlank()) { onAdd(front.trim(), back.trim()); front = ""; back = "" } }, Modifier.weight(2f), enabled = front.isNotBlank() && back.isNotBlank(), icon = RkrIcon.Add.vector())
                 }
             }
         }
@@ -65,7 +63,7 @@ internal fun TabFlashcard(
             item {
                 Column(Modifier.fillMaxWidth().background(Danger.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).border(1.dp, Danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.ErrorOutline, null, tint = Danger, modifier = Modifier.size(14.dp))
+                        Icon(RkrIcon.Error.vector(), null, tint = Danger, modifier = Modifier.size(14.dp))
                         Text("Tidak bisa membuat flashcard", color = Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(err, color = AppTextMuted, fontSize = 12.sp, lineHeight = 17.sp)
@@ -77,13 +75,14 @@ internal fun TabFlashcard(
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     EmptyView(
-                        Icons.Outlined.Style, "Belum ada flashcard",
+                        RkrIcon.ContentFlashcard.vector(), "Belum ada flashcard",
                         if (ch.summary != null) "Buat otomatis dari ringkasan, atau isi manual melalui form di atas."
                         else "Buat manual melalui form di atas, atau buat ringkasan terlebih dahulu di tab Ringkasan agar dapat dibantu secara otomatis.",
                         actionLabel = if (ch.summary != null) "Buat Otomatis dari Ringkasan" else null,
-                        actionIcon = if (ch.summary != null) Icons.Default.AutoAwesome else null,
+                        actionIcon = if (ch.summary != null) RkrIcon.Sparkles.vector() else null,
                         actionLoading = loading,
-                        onAction = if (ch.summary != null) onGenerate else null
+                        onAction = if (ch.summary != null) onGenerate else null,
+                        illustration = RkrIllustration.EmptyFlashcard
                     )
                 }
             }
@@ -100,7 +99,7 @@ internal fun TabFlashcard(
                     MarkdownInlineText(if (isFlipped) card.back else card.front, color = AppText, fontWeight = if (isFlipped) FontWeight.Normal else FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                     Text("Ketuk untuk ${if (isFlipped) "balik" else "lihat jawaban"}", color = AppTextDim, fontSize = 11.sp)
                 }
-                IconButton(onClick = { onDelete(card.id) }, modifier = Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Default.Close, null, tint = AppTextDim, modifier = Modifier.size(14.dp)) }
+                IconButton(onClick = { onDelete(card.id) }, modifier = Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(RkrIcon.Close.vector(), null, tint = AppTextDim, modifier = Modifier.size(14.dp)) }
             }
         }
     }

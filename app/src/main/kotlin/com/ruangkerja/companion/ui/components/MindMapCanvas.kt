@@ -10,8 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,6 +39,7 @@ import com.ruangkerja.companion.util.MindMapCategories
 import com.ruangkerja.companion.util.MindMapOps
 import kotlin.math.max
 import kotlin.math.roundToInt
+import com.ruangkerja.companion.ui.assets.*
 
 /**
  * Warna sebuah kategori. Kategori BUKAN taksonomi tetap (spek Mind Map): warna dipilih per KELOMPOK makna
@@ -341,7 +340,7 @@ private fun CollapseToggle(hidden: Int, color: Color, onToggle: () -> Unit) {
             .padding(horizontal = 5.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Icon(if (hidden > 0) Icons.Default.ChevronRight else Icons.Default.ExpandMore, null, tint = color, modifier = Modifier.size(14.dp))
+        Icon(if (hidden > 0) RkrIcon.ChevronRight.vector() else RkrIcon.ChevronDown.vector(), null, tint = color, modifier = Modifier.size(14.dp))
         if (hidden > 0) Text("$hidden", color = color, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -362,11 +361,11 @@ fun MindMapZoomBar(zoomPercent: Int, onZoomOut: () -> Unit, onZoomIn: () -> Unit
         modifier.clip(RoundedCornerShape(Radius.card)).background(AppBgCard).border(1.dp, AppBorder, RoundedCornerShape(Radius.card)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        IconButton(onClick = onZoomOut, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Remove, null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
+        IconButton(onClick = onZoomOut, modifier = Modifier.size(32.dp)) { Icon(RkrIcon.Minus.vector(), null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
         Text("$zoomPercent%", color = AppText, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.widthIn(min = 36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        IconButton(onClick = onZoomIn, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Add, null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
+        IconButton(onClick = onZoomIn, modifier = Modifier.size(32.dp)) { Icon(RkrIcon.Add.vector(), null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
         Box(Modifier.width(1.dp).height(20.dp).background(AppBorder))
-        IconButton(onClick = onFit, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Fullscreen, null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
+        IconButton(onClick = onFit, modifier = Modifier.size(32.dp)) { Icon(RkrIcon.Fullscreen.vector(), null, tint = AppTextMuted, modifier = Modifier.size(16.dp)) }
     }
 }
 
@@ -392,7 +391,7 @@ fun MindMapLegend(categories: List<String>, selected: String?, onSelect: (String
                 Box(Modifier.size(9.dp).clip(CircleShape).background(categoryColor(selected)))
                 Text(selected, color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(
-                    Icons.Default.Close, "Hapus filter", tint = AppTextDim,
+                    RkrIcon.Close.vector(), "Hapus filter", tint = AppTextDim,
                     modifier = Modifier.size(16.dp).clip(CircleShape).clickable { onSelect(null) }
                 )
             } else {
@@ -401,7 +400,7 @@ fun MindMapLegend(categories: List<String>, selected: String?, onSelect: (String
                 }
                 Text("Kategori (${categories.size})", color = AppTextMuted, fontSize = 12.sp, maxLines = 1)
             }
-            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = AppTextDim, modifier = Modifier.size(18.dp))
+            Icon(if (expanded) RkrIcon.ChevronUp.vector() else RkrIcon.ChevronDown.vector(), null, tint = AppTextDim, modifier = Modifier.size(18.dp))
         }
         if (expanded) {
             Column(

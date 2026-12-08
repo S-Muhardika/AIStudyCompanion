@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,9 +14,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ruangkerja.companion.data.db.Chapter
+import com.ruangkerja.companion.data.db.Flashcard
+import com.ruangkerja.companion.data.db.Material
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.AiState
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -37,12 +39,12 @@ import kotlinx.coroutines.launch
  * bisa dipanggil dari file ini.
  */
 private val TABS = listOf(
-    "Materi"    to Icons.AutoMirrored.Outlined.LibraryBooks,
-    "Catatan"   to Icons.Outlined.EditNote,
-    "Ringkasan" to Icons.Outlined.Summarize,
-    "Mind Map"  to Icons.Outlined.AccountTree,
-    "Flashcard" to Icons.Outlined.Style,
-    "Diskusi"   to Icons.Outlined.ChatBubbleOutline
+    "Materi"    to RkrIcon.ContentMateri,
+    "Catatan"   to RkrIcon.ContentCatatan,
+    "Ringkasan" to RkrIcon.ContentRingkasan,
+    "Mind Map"  to RkrIcon.ContentMindMap,
+    "Flashcard" to RkrIcon.ContentFlashcard,
+    "Diskusi"   to RkrIcon.ContentDiskusi
 )
 
 // Tab Mind Map pakai gesture pan/zoom sendiri (detectTransformGestures) buat geser kanvas —
@@ -51,11 +53,51 @@ private val TABS = listOf(
 // ngikutin nested-scroll standar Compose, jadi nggak konflik kayak gesture custom kanvas.
 private const val MINDMAP_PAGE = 3
 
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 7] Yang dibutuhkan tab Ringkasan dari luar: satu aliran state dan dua aksi.
+ */
+internal class RingkasanUi(
+    val state: StateFlow<AiState>,
+    val summarize: (Chapter) -> Unit,
+    val clearError: () -> Unit
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 7] Yang dibutuhkan tab Flashcard dari luar: tiga aliran state dan empat aksi.
+ */
+internal class FlashcardUi(
+    val cards: StateFlow<List<Flashcard>>,
+    val loading: StateFlow<Boolean>,
+    val state: StateFlow<AiState>,
+    val generate: (Chapter) -> Unit,
+    val add: (front: String, back: String) -> Unit,
+    val clearError: () -> Unit,
+    val delete: (cardId: String) -> Unit
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3, langkah 7] Seluruh yang dibutuhkan layar detail Bab dari luar: Bab aktif, daftar
+ * Materi, dan satu paket per tab ([MateriActions], aksi simpan Catatan, [RingkasanUi], [MindMapUi], [FlashcardUi], [DiskusiUi]).
+ * Dibuat dari AppViewModel di MainActivity; layar ini dan keenam tabnya tidak mengenal AppViewModel.
+ */
+internal class ChapterDetailUi(
+    val chapter: StateFlow<Chapter?>,
+    val materials: StateFlow<List<Material>>,
+    val materi: MateriActions,
+    val saveNotes: (Chapter, notes: String) -> Unit,
+    val ringkasan: RingkasanUi,
+    val mindMap: MindMapUi,
+    val flashcard: FlashcardUi,
+    val diskusi: DiskusiUi
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ChapterDetailScreen(chId: String, vm: AppViewModel, onBack: () -> Unit, onOpenEditor: () -> Unit) {
-    val ch by vm.chapter.collectAsStateWithLifecycle()
-    val mats by vm.materials.collectAsStateWithLifecycle()
+// [UBAH, 3 Des — audit SOLID ISP batch 3, langkah 7] Dulu `fun` publik menerima AppViewModel utuh; kini `internal` (paket tab
+// bertipe `internal`) dan menerima [ChapterDetailUi]. Satu-satunya pemanggil, MainActivity, ada di modul yang sama.
+internal fun ChapterDetailScreen(chId: String, ui: ChapterDetailUi, onBack: () -> Unit, onOpenEditor: () -> Unit) {
+    val ch by ui.chapter.collectAsStateWithLifecycle()
+    val mats by ui.materials.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState(pageCount = { TABS.size })
     val scope = rememberCoroutineScope()
 
@@ -92,7 +134,7 @@ fun ChapterDetailScreen(chId: String, vm: AppViewModel, onBack: () -> Unit, onOp
                         modifier = Modifier.height(46.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Icon(icon, null, modifier = Modifier.size(14.dp), tint = if (pagerState.currentPage == i) AppAccent else AppTextDim)
+                            Icon(icon.vector(), null, modifier = Modifier.size(14.dp), tint = if (pagerState.currentPage == i) AppAccent else AppTextDim)
                             Text(label, fontSize = 12.5.sp, color = if (pagerState.currentPage == i) AppAccent else AppTextDim, fontWeight = if (pagerState.currentPage == i) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
@@ -111,30 +153,16 @@ fun ChapterDetailScreen(chId: String, vm: AppViewModel, onBack: () -> Unit, onOp
                     userScrollEnabled = pagerState.currentPage != MINDMAP_PAGE
                 ) { page ->
                     when (page) {
-                        0 -> TabMateri(chapter, mats, vm, onOpenEditor)
-                        1 -> TabCatatan(chapter) { notes -> vm.saveNotes(chapter, notes) }
-                        2 -> TabRingkasan(chapter, mats, vm.sumState, { vm.summarize(chapter) }, { vm.clearSumError() })
-                        3 -> TabMindMap(chapter, vm)
+                        0 -> TabMateri(chapter, mats, ui.materi, onOpenEditor)
+                        1 -> TabCatatan(chapter) { notes -> ui.saveNotes(chapter, notes) }
+                        2 -> TabRingkasan(chapter, mats, ui.ringkasan.state, { ui.ringkasan.summarize(chapter) }, { ui.ringkasan.clearError() })
+                        3 -> TabMindMap(chapter, ui.mindMap)
                         4 -> TabFlashcard(
-                            chapter, vm.flashcards, vm.flashcardsLoading, vm.flashcardsState,
-                            { vm.generateFlashcards(chapter) }, { front, back -> vm.addFlashcard(front, back) },
-                            { vm.clearFlashcardsError() }, { id -> vm.deleteFlashcard(id) }
+                            chapter, ui.flashcard.cards, ui.flashcard.loading, ui.flashcard.state,
+                            { ui.flashcard.generate(chapter) }, { front, back -> ui.flashcard.add(front, back) },
+                            { ui.flashcard.clearError() }, { cardId -> ui.flashcard.delete(cardId) }
                         )
-                        5 -> TabDiskusi(
-                            chapter,
-                            remember(vm) {
-                                DiskusiUi(
-                                    messages = vm.chat, loading = vm.chatLoading, threads = vm.chatThreads,
-                                    activeThreadId = vm.activeThreadId, thinkingLevel = vm.chatThinkingLevel,
-                                    onNewThread = { vm.newChatThread() },
-                                    onSelectThread = { id -> vm.selectChatThread(id) },
-                                    onDeleteThread = { id -> vm.deleteChatThread(id) },
-                                    onSetThinkingLevel = { level -> vm.setChatThinkingLevel(level) },
-                                    onCancel = { vm.cancelChat() },
-                                    onSend = { text, chapterId, fallback -> vm.sendChat(text, chapterId, fallback) }
-                                )
-                            }
-                        )
+                        5 -> TabDiskusi(chapter, ui.diskusi)
                     }
                 }
             }

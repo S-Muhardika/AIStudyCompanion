@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 //
 // AppViewModel TETAP jadi pintu depan: semua nama publik lama dipertahankan sebagai delegasi,
 // jadi NOL layar/UI yang perlu diubah. Kelas ini `internal` & TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.75]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class PreferencesController(
     private val prefs: SharedPreferences,

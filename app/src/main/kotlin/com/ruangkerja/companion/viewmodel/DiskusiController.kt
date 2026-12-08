@@ -1,9 +1,11 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChatStore
+import com.ruangkerja.companion.data.ChunkStore
 import com.ruangkerja.companion.data.db.ChatMsg
 import com.ruangkerja.companion.data.db.ChatThread
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiChatService
+import com.ruangkerja.companion.network.AiEmbedder
 // [BARU, 14-15 Nov — streaming native Diskusi] dipakai sendChat() versi streaming di bawah.
 import com.ruangkerja.companion.network.ChatStreamEvent
 import com.ruangkerja.companion.rag.topKSimilar
@@ -79,22 +81,26 @@ internal fun isSimpleChatTurn(text: String): Boolean {
 // `isSimpleChatTurn` + `SIMPLE_CHAT_PATTERNS` ikut pindah ke file ini (hanya dipakai sendChat).
 // `@OptIn(ExperimentalCoroutinesApi)` dibawa pindah karena `chatThreads`/`chat` memakai flatMapLatest. Kelas ini
 // `internal`, TANPA blok init. AppViewModel tetap pintu depan dengan nama publik yang sama.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.81]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class DiskusiController(
-    private val repo: AppRepository,
+    private val chunkStore: ChunkStore,
+    private val chatStore: ChatStore,
     private val scope: CoroutineScope,
-    private val ai: AiEngine,
-    activeChapterId: StateFlow<String?>
+    private val chatService: AiChatService,
+    private val embedder: AiEmbedder,
+    activeChapterId: StateFlow<String?>,
+    // [BARU, 6 Des — v2.2.111] Nama depan pengguna yang sudah masuk (null bila belum masuk atau nama kosong), dibaca
+    // TIAP giliran supaya perubahan nama langsung berlaku. Dikirim ke AI sebagai catatan opsional (AiPrompts.chatSystem).
+    private val userName: () -> String? = { null }
 ) {
     val chatThreads: StateFlow<List<ChatThread>> =
-        activeChapterId.flatMapLatest { if (it != null) repo.chatThreads(it) else flowOf(emptyList()) }
+        activeChapterId.flatMapLatest { if (it != null) chatStore.chatThreads(it) else flowOf(emptyList()) }
             .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId
     val chat: StateFlow<List<ChatMsg>> =
-        _activeThreadId.flatMapLatest { if (it != null) repo.chatMessages(it) else flowOf(emptyList()) }
+        _activeThreadId.flatMapLatest { if (it != null) chatStore.chatMessages(it) else flowOf(emptyList()) }
             .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val _chatLoading = MutableStateFlow(false)
     val chatLoading: StateFlow<Boolean> = _chatLoading
@@ -104,9 +110,9 @@ internal class DiskusiController(
     // di AiEngine (SharedPreferences) supaya tetap kepilih tiap buka app. HANYA berlaku ke
     // Gemini (lihat GeminiDirectBackend.thinkingConfigFor) — provider lain (Groq/Cerebras/Custom di
     // Pengaturan > Lanjutan) mengabaikannya sepenuhnya, sesuai keputusan eksplisit William.
-    private val _chatThinkingLevel = MutableStateFlow(ai.chatThinkingLevel)
+    private val _chatThinkingLevel = MutableStateFlow(chatService.chatThinkingLevel)
     val chatThinkingLevel: StateFlow<String?> = _chatThinkingLevel
-    fun setChatThinkingLevel(level: String?) { ai.chatThinkingLevel = level; _chatThinkingLevel.value = level }
+    fun setChatThinkingLevel(level: String?) { chatService.chatThinkingLevel = level; _chatThinkingLevel.value = level }
 
     /** Buka thread yang sudah ada (dipilih dari daftar riwayat). */
     fun selectChatThread(threadId: String) { _activeThreadId.value = threadId }
@@ -116,7 +122,7 @@ internal class DiskusiController(
     fun newChatThread() { _activeThreadId.value = null }
 
     fun deleteChatThread(threadId: String) = scope.launch {
-        repo.deleteChatThread(threadId)
+        chatStore.deleteChatThread(threadId)
         if (_activeThreadId.value == threadId) _activeThreadId.value = null
     }
 
@@ -156,17 +162,17 @@ internal class DiskusiController(
                 if (existingId == null) {
                     val title = markdownToPlainPreview(text).take(60).ifBlank { "Percakapan baru" }
                     val thread = ChatThread(chapterId = chapterId, title = title)
-                    repo.insertChatThread(thread)
+                    chatStore.insertChatThread(thread)
                     threadId = thread.id
                     _activeThreadId.value = threadId
                     priorMsgs = emptyList()
                 } else {
                     threadId = existingId
-                    priorMsgs = repo.chatMessagesOnce(threadId)
+                    priorMsgs = chatStore.chatMessagesOnce(threadId)
                 }
                 turnThreadId = threadId
                 val userMsg = ChatMsg(threadId = threadId, role = "user", text = text)
-                repo.insertChatMessage(userMsg)
+                chatStore.insertChatMessage(userMsg)
                 // [UBAH, 14-15 Nov — streaming native Diskusi] priorMsgs DIFILTER ke
                 // role=="user" || status=="COMPLETED" sebelum dikirim ke AI — dulu TIDAK
                 // difilter sama sekali (field status belum ada). Bug laten yang ketemu lewat
@@ -183,7 +189,7 @@ internal class DiskusiController(
                 // ("Apa itu akuntansi?" dst) TETAP lewat buildRagContext() seperti biasa, sesuai
                 // larangan dokumen soal "semua pertanyaan pendek dilewati". Fallback konteks bab juga
                 // sengaja ikut di-skip utk giliran basa-basi ini (dokumen: "jangan sertakan fallback
-                // konteks bab jika memang tidak diperlukan") — ctx jadi null sepenuhnya, ai.chat()
+                // konteks bab jika memang tidak diperlukan") — ctx jadi null sepenuhnya, chatService.chat()
                 // jalan modal riwayat percakapan doang, PERSIS kelakuan sebelum RAG ada sama sekali.
                 val isSimple = isSimpleChatTurn(text)
                 val rag = if (isSimple) null else buildRagContext(text, chapterId)
@@ -191,15 +197,15 @@ internal class DiskusiController(
                 val ctx = listOfNotNull(rag, fallback).joinToString("\n\n").ifBlank { null }
 
                 // [BARU, 14-15 Nov] Pesan asisten dibuat SEKARANG, kosong, status STREAMING — beda
-                // dari dulu (ChatMsg assistant baru "ada" setelah ai.chat() balik lengkap SEKALI
-                // pancar). id-nya TETAP SAMA sepanjang satu jawaban; repo.updateChatMessage (BUKAN
+                // dari dulu (ChatMsg assistant baru "ada" setelah chatService.chat() balik lengkap SEKALI
+                // pancar). id-nya TETAP SAMA sepanjang satu jawaban; chatStore.updateChatMessage (BUKAN
                 // insertChatMessage lagi) dipakai tiap kali isinya berubah — lihat catatan panjang
                 // di LocalStorage.updateChatMessage kenapa insertChatMessage() lama tidak boleh
                 // dipanggil ulang utk ini (bakal bikin id dobel di chat_messages.json & bikin
                 // LazyColumn items(key=id) di TabDiskusi crash).
                 var current = ChatMsg(threadId = threadId, role = "assistant", text = "", status = "STREAMING")
                 assistantMsg = current
-                repo.insertChatMessage(current)
+                chatStore.insertChatMessage(current)
 
                 // [BARU, 30 Nov — audit efisiensi] Tulis ke disk dibatasi: tiap potongan token cukup memperbarui state di
                 // memori (layar tetap mengalir), sedangkan chat_messages.json (seluruh thread) hanya ditulis ulang
@@ -207,7 +213,7 @@ internal class DiskusiController(
                 // jawaban kalau proses mati (paling banyak ±0,7 detik teks yang belum tertulis).
                 var lastPersistMs = 0L
                 var unpersisted = false
-                ai.chatStream(history, ctx).collect { event ->
+                chatService.chatStream(history, ctx, userName()).collect { event ->
                     when (event) {
                         is ChatStreamEvent.Delta -> {
                             acc.append(event.text)
@@ -241,19 +247,19 @@ internal class DiskusiController(
                     val nowMs = System.nanoTime() / 1_000_000L
                     val persist = event is ChatStreamEvent.Done || event is ChatStreamEvent.ServerError ||
                         nowMs - lastPersistMs >= STREAM_PERSIST_INTERVAL_MS
-                    repo.updateChatMessage(current, persist)
+                    chatStore.updateChatMessage(current, persist)
                     if (persist) lastPersistMs = nowMs
                     unpersisted = !persist
-                    if (event is ChatStreamEvent.Done) repo.touchChatThread(threadId, System.currentTimeMillis())
+                    if (event is ChatStreamEvent.Done) chatStore.touchChatThread(threadId, System.currentTimeMillis())
                 }
                 // Aliran berakhir tanpa event Done/ServerError: pastikan potongan terakhir yang masih di memori tertulis.
-                if (unpersisted) repo.updateChatMessage(current)
+                if (unpersisted) chatStore.updateChatMessage(current)
             } catch (e: CancellationException) {
                 // [BARU, 14-15 Nov] WAJIB ditangani TERPISAH dari catch(Exception) generik di
                 // bawah — kalau tidak, pembatalan user lewat cancelChat() bakal kesimpen sbg
                 // pesan "Error: ..." seolah kegagalan asli, padahal user sendiri yang membatalkan.
                 // withContext(NonCancellable) WAJIB membungkus tulisan terakhir ini: begitu Job
-                // ini berstatus cancelling, titik suspend APA PUN (termasuk repo.updateChatMessage
+                // ini berstatus cancelling, titik suspend APA PUN (termasuk chatStore.updateChatMessage
                 // yang menulis ke disk) langsung melempar CancellationException lagi kalau TIDAK
                 // dibungkus ini — status CANCELLED & checkpoint terakhir berisiko TIDAK PERNAH
                 // benar-benar tersimpan. Dilempar ulang (bukan ditelan) di baris paling akhir —
@@ -261,7 +267,7 @@ internal class DiskusiController(
                 // selesai DIBATALKAN, bukan selesai normal.
                 val base = assistantMsg
                 if (base != null) withContext(NonCancellable) {
-                    repo.updateChatMessage(base.copy(text = acc.toString(), status = "CANCELLED"))
+                    chatStore.updateChatMessage(base.copy(text = acc.toString(), status = "CANCELLED"))
                 }
                 throw e
             } catch (e: Exception) {
@@ -276,7 +282,7 @@ internal class DiskusiController(
                 val base = assistantMsg
                 val errText = "Error: ${e.message}"
                 if (base != null) {
-                    repo.updateChatMessage(base.copy(text = acc.toString().ifBlank { errText }, status = "FAILED"))
+                    chatStore.updateChatMessage(base.copy(text = acc.toString().ifBlank { errText }, status = "FAILED"))
                 } else {
                     // [KETEMU SAAT VERIFIKASI MANUAL, 14-15 Nov] status="FAILED" di sini WAJIB
                     // eksplisit, BUKAN dibiarkan default ("COMPLETED") — kalau dibiarkan default,
@@ -284,7 +290,7 @@ internal class DiskusiController(
                     // di giliran chat berikutnya dan kebaca AI sbg jawabannya sendiri, PERSIS bug
                     // lama yang coba diperbaiki field status ini (lihat project doc §5.4).
                     turnThreadId?.let { tid ->
-                        repo.insertChatMessage(ChatMsg(threadId = tid, role = "assistant", text = errText, status = "FAILED"))
+                        chatStore.insertChatMessage(ChatMsg(threadId = tid, role = "assistant", text = errText, status = "FAILED"))
                     }
                 }
             } finally {
@@ -300,9 +306,9 @@ internal class DiskusiController(
     // jalan pakai fallbackCtx (ringkasan bab) doang, PERSIS kelakuan SEBELUM RAG ada. RAG murni
     // nambah, gak pernah bikin Diskusi berhenti kerja kalau lagi gak tersedia.
     private suspend fun buildRagContext(question: String, chapterId: String): String? {
-        val chunks = repo.chunksForChapter(chapterId)
+        val chunks = chunkStore.chunksForChapter(chapterId)
         if (chunks.isEmpty()) return null
-        val queryEmbedding = try { ai.embed(listOf(question), "RETRIEVAL_QUERY").firstOrNull() } catch (_: Exception) { null }
+        val queryEmbedding = try { embedder.embed(listOf(question), "RETRIEVAL_QUERY").firstOrNull() } catch (_: Exception) { null }
         if (queryEmbedding.isNullOrEmpty()) return null
         val top = topKSimilar(queryEmbedding, chunks, k = 5)
         if (top.isEmpty()) return null
@@ -313,7 +319,7 @@ internal class DiskusiController(
     // dari selectChapter()/clearTransientState() di AppViewModel; isinya dipindah apa adanya ke dua fungsi ini.
     /** Buka percakapan TERAKHIR bab [chapterId] (null kalau belum ada thread). Dipanggil selectChapter(). */
     suspend fun openLatestThread(chapterId: String) {
-        _activeThreadId.value = repo.chatThreadsOnce(chapterId).firstOrNull()?.id
+        _activeThreadId.value = chatStore.chatThreadsOnce(chapterId).firstOrNull()?.id
     }
 
     /** Kosongkan percakapan aktif SINKRON. Dipanggil clearTransientState(). */

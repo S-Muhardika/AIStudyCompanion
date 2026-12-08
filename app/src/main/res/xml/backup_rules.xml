@@ -6,4 +6,6 @@
 -->
 <full-backup-content>
   <exclude domain="sharedpref" path="app_prefs.xml" />
+  <!-- [BARU, 8 Des — audit pra-rilis] Berkas bawaan tempat library Supabase kemungkinan menyimpan sesi login (token). BELUM DIVERIFIKASI di perangkat; aturan ini tidak berbahaya bila berkasnya tidak ada. -->
+  <exclude domain="sharedpref" path="com.ruangkerja.companion_preferences.xml" />
 </full-backup-content>

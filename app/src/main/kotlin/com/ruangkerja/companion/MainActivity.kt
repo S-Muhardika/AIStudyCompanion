@@ -10,31 +10,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavType
 import androidx.navigation.compose.*
-import androidx.navigation.navArgument
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.screens.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.util.MatchConfidence
-import com.ruangkerja.companion.util.draftDisplayTitle
 import com.ruangkerja.companion.viewmodel.AppViewModel
 import kotlinx.coroutines.launch
 
@@ -57,6 +42,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             LaunchedEffect(Unit) { com.ruangkerja.companion.util.StartupDiagnostics.markFirstComposition() }
             val vm: AppViewModel = viewModel()
+            // [BARU, 5 Des — audit fondasi data] Dulu kegagalan menulis data ke HP (disk penuh, galat I/O) diam-diam
+            // diabaikan. Kini pengguna diberi tahu, dengan jeda 15 detik supaya simpan otomatis yang gagal
+            // berulang tidak membanjiri layar.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            LaunchedEffect(vm) {
+                val throttle = com.ruangkerja.companion.util.NotifyThrottle(15_000L)
+                vm.storageWriteFailures.collect {
+                    if (throttle.shouldNotify(android.os.SystemClock.elapsedRealtime())) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Data tidak dapat disimpan ke penyimpanan perangkat. Periksa ruang penyimpanan, lalu coba lagi.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
             val themeMode by vm.themeMode.collectAsStateWithLifecycle()
             val accent by vm.accent.collectAsStateWithLifecycle()
             val language by vm.language.collectAsStateWithLifecycle()
@@ -67,38 +68,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class NavTab(val route: String, val label: String, val icon: ImageVector)
-// [UBAH, 18 Nov — redesain nav bawah, permintaan William: "Nav bar kan? Bikin 3 aja, beranda,
-// aktivitas, kalender atau jadwal."] Dulu home/tasks/progress, sekarang home/activity/schedule.
-// Rute "tasks"/"progress" SENGAJA TIDAK dihapus dari NavHost di bawah (composable("tasks")/
-// ("progress") tetap ada apa adanya) — cuma lepas dari TABS/bottom-nav:
-//   - "tasks": masih dipakai sebagai tujuan item "Todo List" di Akses Cepat Beranda (lihat
-//     WorkspaceListScreen.kt/AksesCepatRow).
-//   - "progress": per instruksi William ("progres... bar progres udah di beranda") sekarang
-//     TIDAK ADA lagi tombol/kartu yang nuju ke sana secara eksplisit — rute & TaskScreen.kt/
-//     ProgressScreen.kt sendiri TIDAK disentuh sama sekali, cuma jadi "tidak lagi ada pintu
-//     masuk dari UI" buat sementara. Lihat CHANGELOG soal ini.
-// "activity"/"schedule" BARU: Aktivitas = linimasa 7 hari terakhir (AktivitasScreen.kt; dulu
-// placeholder kosong sampai 26 Nov), Jadwal adalah layar Kalender/
-// Jadwal PENUH (JadwalScreen.kt) — bukan cuma "Jadwal Hari Ini" yang di Beranda.
-private val TABS = listOf(
-    NavTab("home",     "Beranda",   Icons.Default.Home),
-    NavTab("activity", "Aktivitas", Icons.Outlined.History),
-    NavTab("schedule", "Jadwal",    Icons.Default.CalendarToday)
-)
-private val TAB_ROUTES = TABS.map { it.route }.toSet()
-
-@Composable
-private fun navLabel(route: String): String = when (route) {
-    "home" -> Str.navHome
-    "activity" -> Str.navActivity
-    "schedule" -> Str.navSchedule
-    else -> route
-}
-
 @Composable
 fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
     val nav = rememberNavController()
+    // [BARU, 8 Des — v2.2.118, login baru] Dialog kata sandi baru setelah tautan "atur ulang kata sandi" dibuka dari email.
+    // Hanya tampil bila sesi pemulihan benar-benar aktif (pengguna sudah masuk), dan di tingkat aplikasi karena tautan
+    // bisa membuka aplikasi dari layar mana pun.
+    val recovery by vm.passwordRecovery.collectAsStateWithLifecycle()
+    val recoveryUser by vm.currentUser.collectAsStateWithLifecycle()
+    if (recovery && recoveryUser != null) NewPasswordDialog(remember(vm) { akunMasukUi(vm) })
     val currentEntry by nav.currentBackStackEntryAsState()
     // [FIX, 15 Okt — laporan William: bottom nav bar + FAB "+" di Beranda "loncat" pas app baru
     // dibuka, tombolnya sempet gak kena pas diklik] currentBackStackEntryAsState() masih null di
@@ -170,7 +148,9 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                 onMoveDraft = { d -> drawerScope.launch { drawerState.close(); vm.startManualMove(d) } },
                 onToggleFavoriteDraft = { d -> vm.toggleFavoriteDraft(d) },
                 onSettings = { drawerScope.launch { drawerState.close(); nav.navigate("settings") } },
-                onNotifications = { drawerScope.launch { drawerState.close(); nav.navigate("notifications") } }
+                onNotifications = { drawerScope.launch { drawerState.close(); nav.navigate("notifications") } },
+                profil = profilRingkas(vm),
+                onProfile = { drawerScope.launch { drawerState.close(); nav.navigate("akun") } }
             )
         }
     ) {
@@ -187,54 +167,7 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             // atas), jadi bottomBar ini otomatis ikut ke-scrim & ketutup drawer sheet pas
             // dibuka — gak perlu lagi ditoggle manual berdasarkan status drawer.
             if (isHome) {
-                // [UBAH, 18 Nov — permintaan William: "buat jadi sedikit lebih kecil"] Tinggi
-                // default Material3 NavigationBar (80dp) dipangkas ke 64dp, ikon 24dp (bawaan)
-                // ke 20dp, label 12sp (bawaan Typography.labelMedium) ke 11sp.
-                // [FIX, 19 Nov — laporan William: "Layar utama nutupin bottom menu beranda"] Akar
-                // masalahnya persis di Modifier.height(64.dp) yang tadi ditempel di baris ini.
-                // NavigationBar bawaan Material3 nge-reserve ruang buat system navigation/gesture
-                // bar lewat windowInsetsPadding() DI DALAM Row-nya sendiri (sebelum ikon+label),
-                // jadi tinggi TOTAL yang dia butuhin sebenarnya = tinggi konten (ikon+label,
-                // minimal 80dp hardcoded di Material3, gak ada parameter publik buat override)
-                // DITAMBAH tinggi inset system bar (beda-beda per device/mode navigasi — bisa
-                // lebih dari 64dp sendirian di navigasi 3-tombol). Modifier.height(64.dp) di
-                // Surface terluar numpuk konten+inset itu jadi dipaksa muat di SATU angka tetap
-                // 64dp — di device yang insetnya aja sudah >64dp, ruang yang kesisa buat ikon+
-                // label abis kesedot inset, sementara Scaffold (induk, lihat RuangKerjaApp) sudah
-                // kadung ngukur "tinggi NavigationBar" = 64dp itu buat nentuin padding bawah
-                // NavHost — makanya kebaca sebagai konten Beranda "nutupin" bottom bar. Diperbaiki
-                // dengan BUANG Modifier.height(64.dp)-nya, balik ke tinggi otomatis Material3
-                // (history proyek ini NOL laporan serupa sebelum perubahan 18 Nov nambahin baris
-                // itu) — ikon 20dp & label 11sp di bawah TETAP DIBIARIN, dua itu bukan sumber
-                // masalahnya (murni ukuran konten, gak ganggu perhitungan inset). Konsekuensinya
-                // bar balik SEDIKIT lebih tinggi dari target 64dp semula (~80dp+inset, Material3
-                // gak punya cara resmi buat nge-kecilin di bawah itu tanpa bikin bottom-bar custom
-                // dari nol) — tapi aman, gak ketimpa lagi. Kalau William masih mau lebih kecil
-                // dari ini, perlu ronde terpisah bikin bottom bar sendiri (bukan NavigationBar
-                // bawaan Material3 lagi).
-                NavigationBar(containerColor = AppBgCard, tonalElevation = 0.dp) {
-                    TABS.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentRoute == tab.route,
-                            onClick = {
-                                nav.navigate(tab.route) {
-                                    launchSingleTop = true
-                                    popUpTo("home") { saveState = true }
-                                    restoreState = true
-                                }
-                            },
-                            icon  = { Icon(tab.icon, navLabel(tab.route), modifier = Modifier.size(20.dp)) },
-                            label = { Text(navLabel(tab.route), fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor   = AppAccent,
-                                selectedTextColor   = AppAccent,
-                                unselectedIconColor = AppTextMuted,
-                                unselectedTextColor = AppTextMuted,
-                                indicatorColor      = AppAccentSoft
-                            )
-                        )
-                    }
-                }
+                AppBottomBar(currentRoute = currentRoute, nav = nav)
             }
         }
     ) { padding ->
@@ -294,60 +227,10 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
                 else slideOutHorizontally(animationSpec = tween(110), targetOffsetX = { it / 5 }) + fadeOut(animationSpec = tween(100))
             }
         ) {
-            composable("home") {
-                WorkspaceListScreen(
-                    vm = vm,
-                    onOpen = { id -> vm.selectWorkspace(id); nav.navigate("workspace/$id") },
-                    onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
-                    onSettings = { nav.navigate("settings") },
-                    onNotifications = { nav.navigate("notifications") },
-                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
-                    // [BARU, 18-19 Nov — Akses Cepat baru] "Todo List" → rute "tasks" yang sudah
-                    // ada (lepas dari bottom-nav, tapi rute & TaskScreen.kt tetap hidup, lihat
-                    // catatan TABS di atas). "Kalender" → rute "schedule" BARU (JadwalScreen.kt).
-                    // "Favorit" → rute "favorit" BARU (FavoritScreen.kt).
-                    onOpenTasks = openTasksInJadwal,
-                    // [FIX, 25 Nov — laporan William: abis buka Jadwal dari kartu "Kalender" di
-                    // Akses Cepat, nge-tap "Beranda"/tab lain di bottom nav nggak ngefek] AKAR
-                    // MASALAH: "schedule" itu salah satu dari 3 rute TAB (lihat TABS di atas) —
-                    // satu-satunya cara aman pindah ANTAR rute tab di Navigation Compose adalah
-                    // SELALU pakai kombinasi launchSingleTop+popUpTo(start){saveState}+
-                    // restoreState (ini dipakai NavigationBarItem di bawah, PERSIS rekomendasi
-                    // resmi Android: developer.android.com/guide/navigation/navigation-ui —
-                    // "Navigating to each destination" buat BottomNavigationView/NavigationBar).
-                    // Kartu "Kalender" ini SATU-SATUNYA jalur lain yang juga nuju rute tab, tapi
-                    // panggilannya cuma `nav.navigate("schedule")` POLOS — push instance "schedule"
-                    // BARU ke back stack TANPA lewat skema popUpTo/singleTop yang sama, bikin back
-                    // stack berisi 2 "jalur" ke tab yang nggak konsisten satu sama lain. Disamain
-                    // di sini biar PERSIS kayak nge-tap tab "Jadwal" sendiri — back stack jadi
-                    // konsisten lagi kayak cuma ada SATU cara masuk ke tiap rute tab.
-                    onOpenSchedule = {
-                        nav.navigate("schedule") {
-                            launchSingleTop = true
-                            popUpTo("home") { saveState = true }
-                            restoreState = true
-                        }
-                    },
-                    onOpenFavorit = { nav.navigate("favorit") }
-                )
-            }
-            composable("workspace/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
-                val id = it.arguments?.getString("id") ?: return@composable
-                LaunchedEffect(id) { vm.selectWorkspace(id) }
-                WorkspaceDetailScreen(
-                    wsId = id, vm = vm,
-                    onOpen = { cId -> vm.clearTransientState(); vm.selectChapter(cId); nav.navigate("chapter/$cId") },
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable("chapter/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
-                val id = it.arguments?.getString("id") ?: return@composable
-                LaunchedEffect(id) { vm.selectChapter(id) }
-                ChapterDetailScreen(chId = id, vm = vm, onBack = { nav.popBackStack() }, onOpenEditor = { nav.navigate("editor") })
-            }
-            composable("editor") {
-                NotebookEditorScreen(vm = vm, onBack = { nav.popBackStack() })
-            }
+            homeRoute(vm, nav, openTasksInJadwal, openDrawer = { drawerScope.launch { drawerState.open() } })
+            workspaceRoute(vm, nav)
+            chapterRoute(vm, nav)
+            editorRoute(vm, nav)
             // [DIHAPUS, 26 Nov — permintaan William: semua logic halaman Tugas pindah ke Jadwal]
             // composable("tasks") { TaskScreen(vm) } — TaskScreen.kt dikosongkan, lihat catatan
             // di JadwalScreen.kt & CHANGELOG. Pintu masuk lamanya (Akses Cepat "Todo List", item
@@ -357,50 +240,11 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
             // panjang di definisi fungsinya (ProgressScreen.kt). Rute & TaskScreen di atasnya TIDAK
             // ikut berubah (belum giliran, masih nerima `vm` utuh seperti biasa).
             composable("progress") { ProgressScreen(vm.workspaces, vm.tasks) }
-            // [BARU, 18 Nov — restrukturisasi nav bawah jadi 3 tab] Rute buat 2 tab BARU, lihat
-            // catatan panjang di definisi TABS di atas soal kenapa "tasks"/"progress" di atas
-            // tetap hidup apa adanya.
-            composable("activity") {
-                // [UBAH, 26 Nov] Aktivitas bukan placeholder lagi — linimasa 7 hari terakhir (AktivitasScreen.kt).
-                // Buka bab → rute chapter/{id} yang sama dipakai Beranda/Favorit; buka tugas → tab Jadwal chip "Tugas".
-                AktivitasScreen(
-                    workspacesFlow = vm.workspaces,
-                    chaptersFlow = vm.allChapters,
-                    materialsFlow = vm.allMaterials,
-                    draftsFlow = vm.drafts,
-                    tasksFlow = vm.tasks,
-                    onOpenDraft = { d -> vm.setDraftEditTarget(d) },
-                    onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
-                    onOpenTasks = openTasksInJadwal
-                )
-            }
-            composable("schedule") { JadwalScreen(vm) }
-            // [BARU, 18-19 Nov — Task #49 "Bangun sistem Favorit"] Rute "favorit" — dibuka dari
-            // item Akses Cepat "Favorit" di Beranda (lihat composable("home") di atas). Bukan tab
-            // bottom-nav (cuma 3: Beranda/Aktivitas/Jadwal) — ini layar "push" biasa kayak
-            // workspace/{id} atau chapter/{id}, makanya punya onBack, bukan masuk TABS/TAB_ROUTES.
-            composable("favorit") {
-                FavoritScreen(
-                    workspacesFlow = vm.workspaces,
-                    chaptersFlow = vm.allChapters,
-                    materialsFlow = vm.allMaterials,
-                    tasksFlow = vm.tasks,
-                    draftsFlow = vm.drafts,
-                    actions = FavoriteActions(
-                        toggleWorkspace = { w -> vm.toggleFavoriteWorkspace(w) },
-                        toggleChapter = { c -> vm.toggleFavoriteChapter(c) },
-                        toggleMaterial = { m -> vm.toggleFavoriteMaterial(m) },
-                        toggleTask = { t -> vm.toggleFavoriteTask(t) },
-                        toggleDraft = { d -> vm.toggleFavoriteDraft(d) },
-                        openDraft = { d -> vm.setDraftEditTarget(d) }
-                    ),
-                    onBack = { nav.popBackStack() },
-                    onOpenWorkspace = { id -> vm.selectWorkspace(id); nav.navigate("workspace/$id") },
-                    onOpenChapter = { id -> vm.selectChapter(id); nav.navigate("chapter/$id") },
-                    onOpenTasks = openTasksInJadwal
-                )
-            }
-            composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }) }
+            activityRoute(vm, nav, openTasksInJadwal)
+            scheduleRoute(vm)
+            favoritRoute(vm, nav, openTasksInJadwal)
+            settingsRoute(vm, nav)
+            akunRoute(vm, nav)
             composable("notifications") { NotificationCenterScreen(vm.suggestionHistory, { s -> vm.reopenSuggestion(s) }, onBack = { nav.popBackStack() }) }
         }
     }
@@ -415,139 +259,4 @@ fun RuangKerjaApp(vm: AppViewModel, openNotifications: Boolean = false) {
     // persis seperti sebelumnya. [TIDAK DIUJI DI COMPILER] sama kayak seluruh ronde Kelompok A
     // — lihat CHANGELOG.
     AppRootDialogs(vm)
-}
-
-@Composable
-private fun AppRootDialogs(vm: AppViewModel) {
-    // [DIPINDAH, 19 Okt — masukan William: "untuk munculin pop up nya nggak usah di tutup
-    // halaman notifikasi biar aja tetep di dalam sana, ribet kalau harus buka tutup lagi"]
-    // Alur "ekosistem draft" (draftEditTarget, draftMatch, chapterPicker, newChapterPrompt) —
-    // dulu SEMUA dirender di dalam WorkspaceListScreen.kt (Beranda doang), jadi kalau trigger-nya
-    // (SuggestionRow di NotificationCenterScreen) dipencet dari layar LAIN, popup-nya gak akan
-    // pernah kebaca — NavHost di atas cuma nge-compose SATU rute aktif per waktu, dan
-    // WorkspaceListScreen gak termasuk rute aktif itu kalau user lagi di halaman Notifikasi.
-    // Sekarang keempatnya dirender di SINI — level RuangKerjaApp, sejajar ModalNavigationDrawer
-    // di atas — jadi SELALU ter-compose berapa pun & di mana pun rute aktifnya. Isi & aksi tiap
-    // dialognya PERSIS SAMA kayak sebelumnya, cuma lokasinya yang pindah (plus draft.title.
-    // ifBlank{"Tanpa Judul"} di 2 tempat diganti draftDisplayTitle(draft) — lihat masukan
-    // William soal draft tanpa judul, util/DraftNaming.kt).
-    val draftEditTarget by vm.draftEditTarget.collectAsStateWithLifecycle()
-    draftEditTarget?.let { d ->
-        DraftEditorOverlay(
-            initial = d,
-            onDeleteDraft = { id -> vm.deleteDraft(id) },
-            onUpsertDraft = { draft -> vm.upsertDraft(draft) },
-            onSaveDraftAndCheckMatch = { draft, shouldSave, onDone -> vm.saveDraftAndCheckMatch(draft, shouldSave, onDone) },
-            onDismiss = { vm.setDraftEditTarget(null) }
-        )
-    }
-
-    // [BARU, Fase 1] Ekosistem draft — muncul abis draft ditutup, kalau kata kunci nama salah
-    // satu workspace nyantol di draft itu (lihat AppViewModel.checkDraftMatch/util/DraftMatcher.kt).
-    val draftMatch by vm.draftMatch.collectAsStateWithLifecycle()
-    draftMatch?.let { (draft, match) ->
-        // [FIX, 18 Okt — masukan William: "jangan 'kemungkinan cocok', kayak plin-plan"] Ganti
-        // frasa hedging ("kemungkinan besar"/"mungkin") jadi pernyataan langsung — kata kunci
-        // yang nyantol itu FAKTA (hasil regex, bukan tebakan AI), yang "gak pasti" cuma soal
-        // relevan-nggaknya buat user, bukan soal ketemunya sendiri. HIGH/MEDIUM tetap dibedain
-        // lewat kadar kata-katanya, bukan lewat hedge "mungkin"/"kemungkinan". Sama persis
-        // dengan SuggestionRow di NotificationCenterScreen.kt, biar konsisten di 2 tempat.
-        val penjelasan = if (match.confidence == MatchConfidence.HIGH)
-            "cocok dengan" else "ada kaitan dengan"
-        // [UBAH, 19 Okt — ronde 4/4, redesign dari referensi gambar William] Badge ikon (IconBox
-        // bawaan AppDialog, lihat CommonComponents.kt) di atas judul; "Lihat"/"Pindahkan" tetap 2
-        // tombol sejajar, "Pindahkan" nambah panah di kanan (trailingIcon di PrimaryBtn).
-        // [UBAH, 21 Okt — masukan William atas hasil ronde 4/4 di atas] 3 perbaikan kecil, AKSI
-        // (snoozeDraftMatch/dismissDraftMatch/moveDraftToWorkspace/clearDraftMatchPopup) SAMA
-        // PERSIS kayak sebelumnya, murni ubah tampilan + 1 ubah pemetaan tombol-aksi:
-        //   - "Ingatkan nanti": ikon kotak centang (CheckBoxOutlineBlank) dihapus, baris kustom
-        //     border+clickable manual diganti GhostBtn biasa (ikon lonceng tetap, kiri teks) —
-        //     biar jelas kebaca sebagai TOMBOL, bukan item checklist yang bisa "dicentang".
-        //   - "Batal": dulu SALAH manggil dismissDraftMatch() (nandain status Diabaikan permanen)
-        //     — sekarang cuma nutup pop-up TANPA ubah status (clearDraftMatchPopup, sama persis
-        //     kayak tombol X/tap-di-luar dialog), sesuai konfirmasi William bagian ini salah.
-        //   - "Abaikan" dikembaliin jadi tombol sendiri yang KELIHATAN (sempat ke-gabung diam-
-        //     diam ke tombol Batal pas redesign ronde 4/4 — itu yang bikin William nanya "tombol
-        //     abaikan nya kemana?"). Manggil dismissDraftMatch() kayak dulu, biar kategori
-        //     "Diabaikan" di Notification Center tetap keisi.
-        AppDialog("Saran Ruang Kerja", { vm.clearDraftMatchPopup() }, icon = Icons.Outlined.Description) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Text(
-                    "Draft \"${draftDisplayTitle(draft)}\" $penjelasan Ruang Kerja \"${match.workspace.name}\", berdasarkan kata kunci yang terdapat pada judul atau isinya.",
-                    color = AppTextMuted, fontSize = 13.sp, lineHeight = 19.sp
-                )
-                GhostBtn("Ingatkan nanti", { vm.snoozeDraftMatch() }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Notifications)
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    // "Lihat" nutup pop-up TANPA dismiss/snooze, terus buka draft-nya —
-                    // biar user baca dulu sebelum mutusin (lihat clearDraftMatchPopup()).
-                    GhostBtn("Lihat", { vm.clearDraftMatchPopup(); vm.setDraftEditTarget(draft) }, Modifier.weight(1f))
-                    PrimaryBtn("Pindahkan", { vm.moveDraftToWorkspace() }, Modifier.weight(1f), icon = Icons.Default.ArrowForward, trailingIcon = true)
-                }
-                HorizontalDivider(color = AppBorder)
-                // [UBAH, 21 Okt] "Batal" (cancel murni) & "Abaikan" (dismissDraftMatch, status
-                // permanen) sekarang 2 tombol teks terpisah sejajar — dulu sempat ke-gabung jadi
-                // 1 tombol "Batal" doang yang diam-diam manggil dismissDraftMatch().
-                Row(Modifier.fillMaxWidth()) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { vm.dismissDraftMatch() }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Abaikan", color = AppTextMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { vm.clearDraftMatchPopup() }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Batal", color = AppTextMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-    }
-
-    // [BARU, Fase 1] Muncul kalau workspace tujuan (dari dialog di atas, tombol "Pindahkan")
-    // punya lebih dari 1 bab — biar draft nyasar ke bab yang relevan, bukan asal dump.
-    val chapterPicker by vm.chapterPicker.collectAsStateWithLifecycle()
-    chapterPicker?.let { (draft, ws, chapters) ->
-        AppDialog("Pilih Bab Tujuan", { vm.cancelChapterPicker() }) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                chapters.forEach { ch ->
-                    GhostBtn(ch.name.ifBlank { "(Tanpa Judul Bab)" }, { vm.moveDraftToChapter(ch) }, Modifier.fillMaxWidth())
-                }
-                GhostBtn("+ Buat Bab Baru", { vm.moveDraftToNewChapter() }, Modifier.fillMaxWidth())
-            }
-        }
-    }
-
-    // [BARU, 18 Okt — masukan William: "nanti di tanya mau di masukkan ke suatu materi yang
-    // udah ada atau bikin baru dengan nama buatan sendiri atau dari sistem, dan nama dari
-    // sistem jangan template"] Muncul abis user mutusin draft perlu Bab BARU (baik dari alur
-    // otomatis maupun pemindahan manual) — field nama udah keisi SARAN dari
-    // generateChapterName() (lihat util/DraftNaming.kt), tapi user bebas ganti total sebelum
-    // Bab-nya beneran dibikin di AppViewModel.confirmNewChapterName().
-    val newChapterPrompt by vm.newChapterPrompt.collectAsStateWithLifecycle()
-    newChapterPrompt?.let { prompt ->
-        var name by remember(prompt) { mutableStateOf(prompt.suggestedName) }
-        AppDialog("Nama Bab Baru", { vm.cancelNewChapterPrompt() }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Draft \"${draftDisplayTitle(prompt.draft)}\" akan dipindahkan ke Bab baru di Ruang Kerja \"${prompt.workspace.name}\".",
-                    color = AppTextMuted, fontSize = 13.sp, lineHeight = 19.sp
-                )
-                AppInputFlat(name, { name = it }, "Nama Bab")
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
-                    GhostBtn("Batal", { vm.cancelNewChapterPrompt() }, Modifier.weight(1f))
-                    PrimaryBtn("Buat & Pindahkan", { vm.confirmNewChapterName(name) }, Modifier.weight(2f), enabled = name.isNotBlank())
-                }
-            }
-        }
-    }
 }

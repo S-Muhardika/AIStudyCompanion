@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.TABLE_SEPARATOR_CELL
+import com.ruangkerja.companion.ui.assets.*
 
 // ── Helper tabel markdown + grid tabel inline. Dipakai NotebookEditor DAN DraftEditor:
 // parseTableLines/buildTableMarkdown buat mecah & menyusun markdown tabel, TableGrid buat
@@ -96,13 +94,13 @@ internal fun TableGrid(rows: SnapshotStateList<SnapshotStateList<String>>, onDel
             }
         }
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TableGridAction("Baris", Icons.Default.Add) {
+            TableGridAction("Baris", RkrIcon.Add.vector()) {
                 val cols = rows.firstOrNull()?.size ?: 2
                 rows.add(mutableStateListOf(*Array(cols) { "" }))
             }
-            TableGridAction("Kolom", Icons.Default.Add) { rows.forEach { r -> r.add("") } }
+            TableGridAction("Kolom", RkrIcon.Add.vector()) { rows.forEach { r -> r.add("") } }
             Spacer(Modifier.weight(1f))
-            TableGridAction("Hapus Tabel", Icons.Outlined.DeleteOutline, color = Danger, onClick = onDelete)
+            TableGridAction("Hapus Tabel", RkrIcon.Delete.vector(), color = Danger, onClick = onDelete)
         }
     }
 }

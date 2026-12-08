@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 // diubah). `EditorTarget` tadinya nested di AppViewModel; kini top-level di paket ini.
 // `saveNotes`/`saveSummary` TIDAK ikut pindah (butuh refreshChapter() milik Chapter detail).
 // Kelas ini `internal`, tanpa blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.78]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 // ── Editor Materi — dulu Dialog (window mengambang terpisah, `windowIsFloating=true`),
 // yang ternyata nanganin inset keyboard beda dari window biasa dan susah dibikin bener

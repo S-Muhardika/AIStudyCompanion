@@ -4,16 +4,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
-import com.ruangkerja.companion.data.db.Draft
-import com.ruangkerja.companion.data.db.DraftSuggestion
-import com.ruangkerja.companion.util.DRAFT_DORMANT_MS
-import java.io.File
-import com.ruangkerja.companion.util.AppJson
+import com.ruangkerja.companion.data.db.BackgroundDataReader
+import com.ruangkerja.companion.data.db.FileBackgroundDataReader
 
 /**
  * [BARU, Fase 3 ekosistem draft] Dipanggil AlarmManager tiap ±jam 19:00 (lewat
- * NotificationHelper.scheduleSuggestionCheck). Baca suggestions.json LANGSUNG dari disk
- * (bukan lewat LocalStorage/AppRepository penuh) — sengaja ringan, sama kayak
+ * NotificationHelper.scheduleSuggestionCheck). Baca suggestions.json lewat pembaca baca-saja
+ * (BackgroundDataReader, bukan lewat LocalStorage/AppRepository penuh) — sengaja ringan, sama kayak
  * DailyReminderReceiver yang baca SharedPreferences langsung, biar receiver background ini
  * nggak perlu nyalain seluruh graf data aplikasi cuma buat satu pengecekan singkat.
  *
@@ -28,10 +25,14 @@ import com.ruangkerja.companion.util.AppJson
  * snoozedMatchUntil — notif ini nagih dari HARI PERTAMA sebuah draft match, bahkan buat
  * MEDIUM yang pop-up-nya sendiri gak pernah muncul, dan pencet "Nanti" gak ngaruh apa-apa ke
  * notif ini (cuma ngecek status, bukan draft.snoozedMatchUntil). Sekarang ikut baca
- * drafts.json (masih langsung dari disk, bukan lewat LocalStorage — filosofi ringan di atas
+ * drafts.json (lewat pembaca baca-saja yang sama, bukan lewat LocalStorage — filosofi ringan di atas
  * tetap dipegang) buat cross-check umur & status snooze tiap draft, pakai aturan SAMA PERSIS
  * kayak AppViewModel.checkDormantMatches() (satu angka ambang, DRAFT_DORMANT_MS, dari
  * util/DraftMatcher.kt — biar dua sisi gak diam-diam beda nilai).
+ *
+ * [UBAH, 4 Des — audit SOLID DIP, langkah 7] Pembacaan berkas pindah ke BackgroundDataReader, dan aturan
+ * "saran mana yang layak diberi notifikasi" pindah ke ReceiverRules.kt (unresolvedSuggestions,
+ * countEligibleSuggestions) supaya dapat diuji tanpa Android. Isi aturan dan urutan pengecekan tidak berubah.
  */
 class DraftSuggestionCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -39,24 +40,16 @@ class DraftSuggestionCheckReceiver : BroadcastReceiver() {
         if (!prefs.getBoolean("draft_suggestion_notif_enabled", false)) return
         if (!NotificationHelper.hasNotificationPermission(context)) return
 
-        val suggestionsFile = File(context.filesDir, "suggestions.json")
-        if (!suggestionsFile.exists()) return
-        val suggestions: List<DraftSuggestion> = try {
-            AppJson.decodeFromString(suggestionsFile.readText())
-        } catch (_: Exception) { return }
-        val unresolved = suggestions.filter { it.status == "SEEN" || it.status == "SNOOZED" || it.status == "PENDING" }
+        val reader: BackgroundDataReader = FileBackgroundDataReader(context.filesDir)
+        // Berkas belum ada = daftar kosong (berhenti di pengecekan unresolved); berkas rusak = berhenti diam-diam, seperti sebelumnya.
+        val suggestions = try { reader.draftSuggestions() } catch (_: Exception) { return }
+        val unresolved = unresolvedSuggestions(suggestions)
         if (unresolved.isEmpty()) return
 
-        val draftsFile = File(context.filesDir, "drafts.json")
-        val drafts: List<Draft> = if (draftsFile.exists()) {
-            try { AppJson.decodeFromString(draftsFile.readText()) } catch (_: Exception) { emptyList() }
-        } else emptyList()
+        // drafts.json rusak diperlakukan sebagai tanpa draf (tidak ada saran yang layak), seperti sebelumnya.
+        val drafts = try { reader.drafts() } catch (_: Exception) { emptyList() }
 
-        val now = System.currentTimeMillis()
-        val eligibleCount = unresolved.count { s ->
-            val draft = drafts.firstOrNull { it.id == s.draftId }
-            draft != null && now - draft.updatedAt >= DRAFT_DORMANT_MS && now >= draft.snoozedMatchUntil
-        }
+        val eligibleCount = countEligibleSuggestions(unresolved, drafts, System.currentTimeMillis())
         if (eligibleCount == 0) return
 
         NotificationHelper.createSuggestionChannel(context)

@@ -7,9 +7,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -28,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
 import com.ruangkerja.companion.ui.theme.*
+import com.ruangkerja.companion.ui.assets.*
 
 private val ALIGN_TAG = Regex("^<(center|right)>(.*)</\\1>$")
 private val CHECKLIST_MARKER = Regex("^-\\s\\[[ xX]]\\s")
@@ -80,7 +78,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, onImageClick: ((St
                 }
                 line.startsWith("# ") -> {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)) {
-                        Icon(Icons.Outlined.Bookmark, null, tint = AppAccent, modifier = Modifier.size(17.dp))
+                        Icon(RkrIcon.Bookmark.vector(), null, tint = AppAccent, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(7.dp))
                         Text(mdInline(line.drop(2)), color = AppAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     }
@@ -88,7 +86,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, onImageClick: ((St
                 }
                 line.startsWith("## ") -> {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp, bottom = 5.dp)) {
-                        Icon(Icons.Outlined.Bookmark, null, tint = AppAccent, modifier = Modifier.size(15.dp))
+                        Icon(RkrIcon.Bookmark.vector(), null, tint = AppAccent, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(mdInline(line.drop(3)), color = AppAccent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
@@ -134,7 +132,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, onImageClick: ((St
                     val content = trimmed.replaceFirst(CHECKLIST_MARKER, "")
                     Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(vertical = 2.dp, horizontal = indentDp)) {
                         Icon(
-                            if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, null,
+                            if (checked) RkrIcon.CheckboxChecked.vector() else RkrIcon.Checkbox.vector(), null,
                             tint = if (checked) Success else AppTextDim, modifier = Modifier.size(16.dp).padding(top = 2.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -333,7 +331,7 @@ private fun MarkdownImage(path: String, onClick: ((String) -> Unit)?) {
             contentScale = ContentScale.Crop
         )
         failed -> Box(Modifier.fillMaxWidth().height(100.dp).background(AppBgMuted, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.BrokenImage, null, tint = AppTextDim, modifier = Modifier.size(22.dp))
+            Icon(RkrIcon.ImageBroken.vector(), null, tint = AppTextDim, modifier = Modifier.size(22.dp))
         }
         else -> Box(Modifier.fillMaxWidth().height(100.dp).background(AppBgMuted, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AppAccent)

@@ -9,9 +9,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -27,6 +24,7 @@ import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.ui.theme.*
 import kotlinx.coroutines.launch
+import com.ruangkerja.companion.ui.assets.*
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 // [UPDATE, 26 Nov] Catatan di bawah soal "TaskScreen.kt TETAP ADA" sudah BASI — TaskScreen.kt
@@ -56,8 +54,6 @@ import kotlinx.coroutines.launch
 // sendiri (independen, dipakai HANYA buat form tambah-Tugas), sementara TaskScreen.kt
 // MEMPERTAHANKAN salinan plumbing-nya sendiri (nol diubah) buat jalur (b). Duplikasi ini SENGAJA,
 // bukan kelupaan — ditulis eksplisit di CHANGELOG.
-//
-// [BELUM DIUJI DI COMPILER] sama seperti seluruh ronde di sandbox ini.
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
 private val AddTaskReminderPresets = listOf(30 to "30 mnt", 60 to "1 jam", 1440 to "1 hari", 4320 to "3 hari")
@@ -165,7 +161,7 @@ fun AddTaskSheet(
             item {
                 Box(Modifier.fillMaxWidth()) {
                     IconButton(onClick = { closeAddSheet() }, modifier = Modifier.size(24.dp).align(Alignment.CenterStart)) {
-                        Icon(Icons.Default.Close, "Tutup", tint = AppTextMuted, modifier = Modifier.size(19.dp))
+                        Icon(RkrIcon.Close.vector(), "Tutup", tint = AppTextMuted, modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -177,13 +173,13 @@ fun AddTaskSheet(
             }
 
             item {
-                AddTaskFieldRow(Icons.Default.Title, "Judul") {
+                AddTaskFieldRow(RkrIcon.Heading.vector(), "Judul") {
                     AppInputFlat(title, { title = it }, "Contoh: Ringkasan Bab 2 Fisika", maxLength = 100)
                 }
             }
 
             item {
-                AddTaskFieldRow(Icons.Outlined.Description, "Deskripsi (Opsional)") {
+                AddTaskFieldRow(RkrIcon.ContentMateri.vector(), "Deskripsi (Opsional)") {
                     Column {
                         AppInput(desc, { if (it.length <= 500) desc = it }, "Tambahkan detail tugas di sini...", singleLine = false, minLines = 2)
                         Text("${desc.length}/500", color = AppTextDim, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.End).padding(top = 3.dp))
@@ -192,7 +188,7 @@ fun AddTaskSheet(
             }
 
             item {
-                AddTaskFieldRow(Icons.Outlined.CalendarMonth, "Deadline (Opsional)") {
+                AddTaskFieldRow(RkrIcon.Calendar.vector(), "Deadline (Opsional)") {
                     Row(Modifier.fillMaxWidth().clickable { showDatePicker = true }, verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (deadline.isBlank()) "Pilih tanggal" else DateUtils.formatDeadlineDisplay(deadline),
@@ -200,17 +196,17 @@ fun AddTaskSheet(
                         )
                         if (deadline.isNotBlank()) {
                             IconButton(onClick = { deadline = ""; syncCalendar = false; googleCalToken = null; reminderOn = false }, modifier = Modifier.size(18.dp)) {
-                                Icon(Icons.Default.Close, "Hapus tanggal", tint = AppTextDim, modifier = Modifier.size(14.dp))
+                                Icon(RkrIcon.Close.vector(), "Hapus tanggal", tint = AppTextDim, modifier = Modifier.size(14.dp))
                             }
                         } else {
-                            Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
+                            Icon(RkrIcon.ChevronRight.vector(), null, tint = AppTextDim, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
 
             item {
-                AddTaskFieldRow(Icons.Outlined.Flag, "Prioritas") {
+                AddTaskFieldRow(RkrIcon.Flag.vector(), "Prioritas") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         listOf(0 to "Rendah", 1 to "Sedang", 2 to "Tinggi").forEach { (p, l) ->
                             val selected = priority == p
@@ -227,13 +223,13 @@ fun AddTaskSheet(
 
             if (workspaces.isNotEmpty()) {
                 item {
-                    AddTaskFieldRow(Icons.Outlined.FolderOpen, "Ruang Kerja (Opsional)", caption = "Anda bisa mengubahnya nanti.") {
+                    AddTaskFieldRow(RkrIcon.Folder.vector(), "Ruang Kerja (Opsional)", caption = "Anda bisa mengubahnya nanti.") {
                         Row(Modifier.fillMaxWidth().clickable { showWorkspacePicker = true }, verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 selectedWsId?.let { id -> workspaces.find { it.id == id }?.name } ?: "Pilih workspace",
                                 color = if (selectedWsId == null) AppTextDim else AppText, fontSize = 13.sp, modifier = Modifier.weight(1f)
                             )
-                            Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
+                            Icon(RkrIcon.ChevronRight.vector(), null, tint = AppTextDim, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -243,7 +239,7 @@ fun AddTaskSheet(
                 AddTaskSyncToggleRow(
                     title = "Sinkron ke Kalender",
                     desc = if (isLoggedIn) "Buat acara otomatis di Google Calendar akun Anda." else "Buat acara otomatis di aplikasi kalender HP.",
-                    checked = syncCalendar, enabled = deadline.isNotBlank(), icon = Icons.Outlined.CalendarMonth,
+                    checked = syncCalendar, enabled = deadline.isNotBlank(), icon = RkrIcon.Calendar.vector(),
                     onCheckedChange = { checked ->
                         if (checked) ensureGoogleCalendarAccess(
                             onDeviceFallback = { syncCalendar = true },
@@ -257,7 +253,7 @@ fun AddTaskSheet(
             item {
                 AddTaskSyncToggleRow(
                     title = "Ingatkan Aku", desc = "Notifikasi lokal sebelum deadline.",
-                    checked = reminderOn, enabled = deadline.isNotBlank(), icon = Icons.Default.Notifications, showDivider = false,
+                    checked = reminderOn, enabled = deadline.isNotBlank(), icon = RkrIcon.Bell.vector(), showDivider = false,
                     onCheckedChange = { checked -> if (checked) ensureNotificationPermission { reminderOn = true } else reminderOn = false },
                     disabledHint = if (deadline.isBlank()) "Isi deadline terlebih dahulu untuk mengaktifkan ini" else null
                 ) {
@@ -377,7 +373,7 @@ private fun AddTaskWorkspacePickerSheet(workspaces: List<Workspace>, selectedId:
 private fun AddTaskWorkspacePickerRow(name: String, selected: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = if (selected) AppAccent else AppText, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (selected) Icon(Icons.Default.Check, null, tint = AppAccent, modifier = Modifier.size(18.dp))
+        if (selected) Icon(RkrIcon.Check.vector(), null, tint = AppAccent, modifier = Modifier.size(18.dp))
     }
 }
 

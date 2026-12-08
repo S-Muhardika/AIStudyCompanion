@@ -1,5 +1,8 @@
 package com.ruangkerja.companion.data.db
 
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -33,7 +36,19 @@ import java.io.File
  * jadi sebenarnya nggak kena aturan ini, tapi visibility-nya disamakan biar jelas: seluruh isi
  * kelas ini memang HANYA dipakai LocalStorage.kt dalam modul yang sama, bukan API publik app).
  */
+/** Satu kegagalan menulis [filename] ke penyimpanan perangkat (disk penuh, izin, galat I/O). */
+class WriteFailure(val filename: String, val cause: Throwable)
+
 class JsonFileStore(internal val dir: File, internal val json: Json) {
+
+    // [BARU, 5 Des — audit fondasi data] Dulu save() menelan SEMUA galat tulis tanpa jejak: disk penuh atau galat I/O
+    // membuat memori sudah berubah tetapi berkas tidak, dan pengguna baru tahu setelah data hilang saat aplikasi
+    // dibuka lagi. Kini setiap kegagalan dilaporkan lewat [failures] (tanpa replay; yang tidak sedang mendengarkan
+    // tidak menerima apa-apa) dan fungsi tulis mengembalikan true/false. Perilaku lain tidak berubah: tidak melempar.
+    private val _failures = MutableSharedFlow<WriteFailure>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val failures: Flow<WriteFailure> = _failures
+
+    internal fun reportFailure(filename: String, cause: Throwable) { _failures.tryEmit(WriteFailure(filename, cause)) }
 
     // [FIX, 29 Okt — audit TINGGI #1] writeAtomic() + quarantineCorruptFile() ditambahin buat
     // nutup risiko kehilangan data kalau proses app mati PERSIS di tengah nulis file (force-stop,
@@ -72,9 +87,18 @@ class JsonFileStore(internal val dir: File, internal val json: Json) {
         }
     }
 
-    internal inline fun <reified T> save(filename: String, list: List<T>) = try {
-        writeAtomic(File(dir, filename), json.encodeToString(list))
-    } catch (_: Exception) {}
+    /** Menulis daftar ke [filename]; true bila berhasil, false (dan dilaporkan ke [failures]) bila gagal. Tidak melempar. */
+    internal inline fun <reified T> saveChecked(filename: String, list: List<T>): Boolean = try {
+        writeAtomic(File(dir, filename), json.encodeToString(list)); true
+    } catch (e: Exception) { reportFailure(filename, e); false }
+
+    /** Seperti [saveChecked] untuk satu nilai apa pun (mis. peta flashcard) yang disimpan utuh sebagai satu berkas. */
+    internal inline fun <reified T> saveValueChecked(filename: String, value: T): Boolean = try {
+        writeAtomic(File(dir, filename), json.encodeToString(value)); true
+    } catch (e: Exception) { reportFailure(filename, e); false }
+
+    /** Versi lama yang hasilnya tidak dipakai pemanggil; kegagalan tetap dilaporkan. */
+    internal inline fun <reified T> save(filename: String, list: List<T>) { saveChecked(filename, list) }
 
     internal inline fun <reified T> loadMap(filename: String): T {
         val file = File(dir, filename)

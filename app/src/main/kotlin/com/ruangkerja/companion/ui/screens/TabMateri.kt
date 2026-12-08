@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -19,11 +16,13 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.markdownToPlainPreview
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.EditorTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -89,9 +88,23 @@ private suspend fun copyImageToLocal(context: android.content.Context, uri: andr
     } catch (e: Exception) { null }
 }
 
+/**
+ * [BARU, 2 Des — audit SOLID ISP batch 3] Seluruh aksi yang dibutuhkan tab Materi dari luar (enam aksi).
+ * Dibuat dari AppViewModel di MainActivity (lewat ChapterDetailUi); tab ini tidak mengenal AppViewModel.
+ */
+internal class MateriActions(
+    val importFromUrl: suspend (chapterId: String, url: String) -> Unit,
+    val addMaterial: (chapterId: String, content: String) -> Unit,
+    val openEditor: (materialId: String, chapterId: String, title: String, content: String, createdAt: Long) -> Unit,
+    val togglePin: (Material) -> Unit,
+    val toggleFavorite: (Material) -> Unit,
+    val delete: (materialId: String) -> Unit
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOpenEditor: () -> Unit) {
+// [UBAH, 2 Des — audit SOLID ISP batch 3] Dulu menerima AppViewModel utuh (6 anggota dipakai); kini [MateriActions].
+internal fun TabMateri(ch: Chapter, mats: List<Material>, actions: MateriActions, onOpenEditor: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var ocrLoading by remember { mutableStateOf(false) }
@@ -136,13 +149,13 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                             urlLoading = true
                             scope.launch {
                                 try {
-                                    vm.importFromUrl(ch.id, urlInput.trim())
+                                    actions.importFromUrl(ch.id, urlInput.trim())
                                     showUrlDialog = false; urlInput = ""
                                 } catch (e: Exception) { ocrError = "Gagal: ${e.message}"; showUrlDialog = false }
                                 finally { urlLoading = false }
                             }
                         }
-                    }, Modifier.weight(2f), enabled = urlInput.isNotBlank() && !urlLoading, icon = Icons.Default.Link)
+                    }, Modifier.weight(2f), enabled = urlInput.isNotBlank() && !urlLoading, icon = RkrIcon.Link.vector())
                 }
             }
         }
@@ -154,7 +167,7 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
             try {
                 val text = if (isPdf) com.ruangkerja.companion.ocr.PdfTextExtractor.extractText(context, uri) { p, t -> ocrProgress = "Halaman $p dari $t..." }
                 else { ocrProgress = "Membaca teks..."; com.ruangkerja.companion.ocr.OcrHelper.recognizeFromUri(context, uri) }
-                if (text.isBlank()) ocrError = "Tidak ada teks terdeteksi." else vm.addMaterial(ch.id, text)
+                if (text.isBlank()) ocrError = "Tidak ada teks terdeteksi." else actions.addMaterial(ch.id, text)
             } catch (e: Exception) { ocrError = e.message }
             finally { ocrLoading = false; ocrProgress = "" }
         }
@@ -169,22 +182,22 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
     }
 
     fun openManualEditor() {
-        vm.openEditor(java.util.UUID.randomUUID().toString(), ch.id, "", "", System.currentTimeMillis())
+        actions.openEditor(java.util.UUID.randomUUID().toString(), ch.id, "", "", System.currentTimeMillis())
         onOpenEditor()
     }
 
     val speedDialItems = listOf(
-        SpeedDialItem("Tulis Materi", Icons.Default.EditNote) { openManualEditor() },
-        SpeedDialItem("Impor dari URL", Icons.Default.Link) { showUrlDialog = true },
-        SpeedDialItem("Foto dari Galeri", Icons.Default.Image) {
+        SpeedDialItem("Tulis Materi", RkrIcon.Edit.vector()) { openManualEditor() },
+        SpeedDialItem("Impor dari URL", RkrIcon.Link.vector()) { showUrlDialog = true },
+        SpeedDialItem("Foto dari Galeri", RkrIcon.Image.vector()) {
             photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
-        SpeedDialItem("Ambil Foto", Icons.Default.PhotoCamera) {
+        SpeedDialItem("Ambil Foto", RkrIcon.Camera.vector()) {
             val perm = android.Manifest.permission.CAMERA
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
             if (granted) { val u = com.ruangkerja.companion.ocr.createCaptureUri(context); pendingCameraUri = u; cameraLauncher.launch(u) } else camPermLauncher.launch(perm)
         },
-        SpeedDialItem("Impor PDF", Icons.Default.PictureAsPdf) { pdfPicker.launch(arrayOf("application/pdf")) }
+        SpeedDialItem("Impor PDF", RkrIcon.File.vector()) { pdfPicker.launch(arrayOf("application/pdf")) }
     )
 
     Box(Modifier.fillMaxSize()) {
@@ -220,12 +233,13 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         EmptyView(
-                            Icons.Outlined.Description,
+                            RkrIcon.ContentMateri.vector(),
                             "Belum ada materi di bab ini",
                             "Tulis manual, atau impor dari URL, foto, maupun PDF lewat tombol + di kanan bawah.",
                             actionLabel = "Tulis Materi",
-                            actionIcon = Icons.Default.EditNote,
-                            onAction = { openManualEditor() }
+                            actionIcon = RkrIcon.Edit.vector(),
+                            onAction = { openManualEditor() },
+                            illustration = RkrIllustration.EmptyBab
                         )
                     }
                 }
@@ -254,7 +268,7 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                                         selectedIds = if (isSelected) selectedIds - mat.id else selectedIds + mat.id
                                         if (selectedIds.isEmpty()) selectionMode = false
                                     } else {
-                                        vm.openEditor(mat.id, ch.id, mat.title, mat.content, mat.createdAt)
+                                        actions.openEditor(mat.id, ch.id, mat.title, mat.content, mat.createdAt)
                                         onOpenEditor()
                                     }
                                 },
@@ -267,12 +281,12 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                         Column(Modifier.fillMaxWidth().padding(Spacing.md)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                                    if (mat.pinned) Icon(Icons.Outlined.PushPin, null, tint = AppAccent, modifier = Modifier.size(11.dp).padding(top = 2.dp))
+                                    if (mat.pinned) Icon(RkrIcon.Pin.vector(), null, tint = AppAccent, modifier = Modifier.size(11.dp).padding(top = 2.dp))
                                     Text(displayTitle, color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (selectionMode) {
                                     Icon(
-                                        if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+                                        if (isSelected) RkrIcon.Success.vector() else RkrIcon.Radio.vector(),
                                         null, tint = if (isSelected) AppAccent else AppTextDim,
                                         modifier = Modifier.size(18.dp).padding(start = 4.dp)
                                     )
@@ -303,7 +317,7 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { selectionMode = false; selectedIds = emptySet() }) {
-                            Icon(Icons.Default.Close, "Batal", tint = AppText)
+                            Icon(RkrIcon.Close.vector(), "Batal", tint = AppText)
                         }
                         Text("${selectedIds.size} dipilih", color = AppText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     }
@@ -311,17 +325,17 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                         IconButton(onClick = {
                             val selected = mats.filter { it.id in selectedIds }
                             val targetPinned = selected.any { !it.pinned }
-                            selected.forEach { if (it.pinned != targetPinned) vm.togglePinMaterial(it) }
+                            selected.forEach { if (it.pinned != targetPinned) actions.togglePin(it) }
                             selectionMode = false; selectedIds = emptySet()
-                        }) { Icon(Icons.Outlined.PushPin, "Sematkan/Lepas Sematan", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
+                        }) { Icon(RkrIcon.Pin.vector(), "Sematkan/Lepas Sematan", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
                         // [BARU, 27 Nov] Satu-satunya jalan menandai materi sebagai Favorit — pola sama kayak Pin di atas
                         // (kalau ada yang belum favorit, semua jadi favorit; kalau semua sudah, semua dilepas).
                         IconButton(onClick = {
                             val selected = mats.filter { it.id in selectedIds }
                             val targetFav = selected.any { !it.favorited }
-                            selected.forEach { if (it.favorited != targetFav) vm.toggleFavoriteMaterial(it) }
+                            selected.forEach { if (it.favorited != targetFav) actions.toggleFavorite(it) }
                             selectionMode = false; selectedIds = emptySet()
-                        }) { Icon(Icons.Outlined.FavoriteBorder, "Tambah/Hapus dari Favorit", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
+                        }) { Icon(RkrIcon.Favorite.vector(), "Tambah/Hapus dari Favorit", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
                         IconButton(onClick = {
                             val selected = mats.filter { it.id in selectedIds }
                             scope.launch {
@@ -344,7 +358,7 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                                     selectionMode = false; selectedIds = emptySet()
                                 } catch (e: Exception) { Toast.makeText(context, "Gagal ekspor: ${e.message}", Toast.LENGTH_SHORT).show() }
                             }
-                        }) { Icon(Icons.Outlined.Description, "Ekspor Markdown", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
+                        }) { Icon(RkrIcon.Download.vector(), "Ekspor Markdown", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
                         IconButton(onClick = {
                             val selected = mats.filter { it.id in selectedIds }
                             val combined = selected.joinToString("\n\n---\n\n") { "${materialDisplayTitle(it)}\n\n${it.content}" }
@@ -354,15 +368,15 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, "Bagikan Materi"))
                             selectionMode = false; selectedIds = emptySet()
-                        }) { Icon(Icons.Outlined.IosShare, "Bagikan", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
+                        }) { Icon(RkrIcon.Share.vector(), "Bagikan", tint = AppTextDim, modifier = Modifier.size(20.dp)) }
                         IconButton(onClick = { showBulkDeleteConfirm = true }) {
-                            Icon(Icons.Outlined.DeleteOutline, "Hapus", tint = Danger, modifier = Modifier.size(20.dp))
+                            Icon(RkrIcon.Delete.vector(), "Hapus", tint = Danger, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
         }
-        if (!ocrLoading && !selectionMode) SpeedDialFab(items = speedDialItems, mainIcon = Icons.Default.Add)
+        if (!ocrLoading && !selectionMode) SpeedDialFab(items = speedDialItems, mainIcon = RkrIcon.Add.vector())
     }
 
     if (showBulkDeleteConfirm) {
@@ -374,10 +388,10 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
                     GhostBtn(
                         "Hapus",
                         {
-                            selectedIds.forEach { id -> vm.deleteMaterial(id) }
+                            selectedIds.forEach { id -> actions.delete(id) }
                             showBulkDeleteConfirm = false; selectionMode = false; selectedIds = emptySet()
                         },
-                        Modifier.weight(1f), color = Danger, icon = Icons.Outlined.DeleteOutline
+                        Modifier.weight(1f), color = Danger, icon = RkrIcon.Delete.vector()
                     )
                 }
             }
@@ -385,12 +399,24 @@ internal fun TabMateri(ch: Chapter, mats: List<Material>, vm: AppViewModel, onOp
     }
 }
 
+/**
+ * [BARU, 2 Des — audit SOLID ISP batch 3] Yang dibutuhkan layar Editor Materi dari luar: aliran target editor dan tiga aksi.
+ * Dibuat dari AppViewModel di MainActivity; layar ini tidak mengenal AppViewModel.
+ */
+class EditorUi(
+    val target: StateFlow<EditorTarget?>,
+    val onSave: (materialId: String, chapterId: String, content: String, createdAt: Long, title: String) -> Unit,
+    val onClose: () -> Unit,
+    val onTextAction: suspend (action: String, text: String) -> String?
+)
+
 /** Destinasi navigasi buat Editor Materi — dulu Dialog, sekarang layar biasa (lihat catatan
  *  panjang di EditorController.kt (EditorTarget) soal kenapa). Baca target dari state VM yang di-set
  *  lewat vm.openEditor(...); kalau null (kebuka lewat cara lain / state ke-reset), mundur aja. */
 @Composable
-fun NotebookEditorScreen(vm: AppViewModel, onBack: () -> Unit) {
-    val target by vm.editorTarget.collectAsStateWithLifecycle()
+// [UBAH, 2 Des — audit SOLID ISP batch 3] Dulu menerima AppViewModel utuh (4 anggota dipakai); kini [EditorUi].
+fun NotebookEditorScreen(editor: EditorUi, onBack: () -> Unit) {
+    val target by editor.target.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     LaunchedEffect(target) { if (target == null) onBack() }
@@ -399,10 +425,10 @@ fun NotebookEditorScreen(vm: AppViewModel, onBack: () -> Unit) {
         NotebookEditor(
             initialTitle = t.title,
             initialContent = t.content,
-            onSave = { title, content -> if (content.isNotBlank() || title.isNotBlank()) vm.updateMaterial(t.materialId, t.chapterId, content, t.createdAt, title) },
-            onClose = { vm.closeEditor(); onBack() },
+            onSave = { title, content -> if (content.isNotBlank() || title.isNotBlank()) editor.onSave(t.materialId, t.chapterId, content, t.createdAt, title) },
+            onClose = { editor.onClose(); onBack() },
             onPickImage = { uri -> copyImageToLocal(context, uri) },
-            onAIAction = { action, text -> vm.runTextAction(action, text) },
+            onAIAction = { action, text -> editor.onTextAction(action, text) },
             modifier = Modifier.fillMaxSize()
         )
     }

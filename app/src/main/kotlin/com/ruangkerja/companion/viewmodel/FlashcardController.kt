@@ -1,10 +1,10 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.FlashcardStore
 import com.ruangkerja.companion.data.db.Chapter
 import com.ruangkerja.companion.data.db.Flashcard
 import com.ruangkerja.companion.data.db.FlashcardData
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiFlashcardGenerator
 import com.ruangkerja.companion.network.AiException
 import com.ruangkerja.companion.util.extractJsonSpan
 import kotlinx.coroutines.CoroutineScope
@@ -33,12 +33,11 @@ import com.ruangkerja.companion.util.AppJson
 //
 // AppViewModel TETAP jadi pintu depan: semua nama publik lama dipertahankan sebagai delegasi,
 // jadi NOL layar/UI yang perlu diubah. Kelas ini `internal` & TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.74]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class FlashcardController(
-    private val repo: AppRepository,
+    private val flashcardStore: FlashcardStore,
     private val scope: CoroutineScope,
-    private val ai: AiEngine,
+    private val flashcardGenerator: AiFlashcardGenerator,
     private val chapterId: () -> String?
 ) {
     private val _cards = MutableStateFlow<List<Flashcard>>(emptyList())
@@ -51,7 +50,7 @@ internal class FlashcardController(
     private fun persistFlashcards() {
         val chId = chapterId() ?: return
         val data = _cards.value.map { FlashcardData(it.id, it.front, it.back) }
-        scope.launch { repo.saveFlashcards(chId, data) }
+        scope.launch { flashcardStore.saveFlashcards(chId, data) }
     }
     fun addFlashcard(front: String, back: String) { _cards.value = _cards.value + Flashcard(front = front, back = back); persistFlashcards() }
     fun deleteFlashcard(id: String) { _cards.value = _cards.value.filter { it.id != id }; persistFlashcards() }
@@ -61,7 +60,7 @@ internal class FlashcardController(
         _cardsLoading.value = true
         _cardsState.value = AiState()
         try {
-            val raw = ai.flashcards(ctx)
+            val raw = flashcardGenerator.flashcards(ctx)
             val clean = extractJsonSpan(raw, '[', ']')
             val arr = AppJson.decodeFromString<List<FlashcardJson>>(clean)
             if (arr.isEmpty()) {
@@ -82,7 +81,7 @@ internal class FlashcardController(
 
     // ── Titik sambung dengan AppViewModel (BARU, 29 Nov) ──
     /** Isi kartu dari database untuk bab [id]. Dipanggil dari selectChapter() (di dalam coroutine). */
-    suspend fun load(id: String) { _cards.value = repo.flashcards(id).map { Flashcard(it.id, it.front, it.back) } }
+    suspend fun load(id: String) { _cards.value = flashcardStore.flashcards(id).map { Flashcard(it.id, it.front, it.back) } }
     /** Kosongkan kartu saja (status error tidak disentuh). Dipanggil dari clearTransientState(). */
     fun reset() { _cards.value = emptyList() }
 }

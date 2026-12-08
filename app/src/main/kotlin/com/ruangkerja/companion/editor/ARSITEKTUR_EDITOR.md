@@ -3,7 +3,7 @@
 Hasil audit item 5 (work order "Advanced Refactoring & Architecture", 1 Okt 2026).
 
 ## Keputusan
-- **Notebook Editor** (`ui/components/NotebookEditor.kt` + paket `editor/`) dan **Draft Editor** (`ui/screens/DraftEditor.kt`) **sengaja dibiarkan sebagai dua sistem terpisah**.
+- **Notebook Editor** (`ui/components/NotebookEditor.kt`, `EditorBlockList.kt`, `EditorToolbar.kt` + paket `editor/`) dan **Draft Editor** (`ui/screens/DraftEditor.kt`) **sengaja dibiarkan sebagai dua sistem terpisah**.
 - Hanya duplikat murni (kelas **A**) yang disatukan: grid tabel (`TableGrid`) dan `lineBoundsAt`. Sisanya kelas B/C: jangan digabung.
 - Jangan membuat `BaseEditor`, model blok bersama, atau mesin editor bersama. Mesin teksnya berbeda (EditText native vs `BasicTextField` Compose), jadi abstraksinya akan bocor di semua sisi.
 

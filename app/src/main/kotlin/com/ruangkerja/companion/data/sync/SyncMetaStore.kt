@@ -18,7 +18,14 @@ import com.ruangkerja.companion.util.AppJson
  * SENGAJA terpisah dari LocalStorage.kt yang udah ada — biar fitur sync ini seutuhnya
  * "nempel di atas" tanpa nyentuh sama sekali alur baca-tulis lokal yang udah jalan & teruji.
  */
-class SyncMetaStore(context: Context) {
+interface SyncMetaStore {
+    suspend fun snapshot(): SyncMeta
+    suspend fun update(transform: (SyncMeta) -> SyncMeta): SyncMeta
+    suspend fun recordTombstone(entity: String, id: String, deletedAt: Long = System.currentTimeMillis())
+    suspend fun touchFlashcardSet(chapterId: String, updatedAt: Long = System.currentTimeMillis())
+}
+
+class FileSyncMetaStore(context: Context) : SyncMetaStore {
     private val file = File(context.filesDir, "sync_meta.json")
     private val json = AppJson
 
@@ -40,19 +47,19 @@ class SyncMetaStore(context: Context) {
     /** Dipakai SyncManager di awal syncNow() — baca snapshot saat ini, di luar lock (aman,
      * karena SEMUA perubahan selama satu sync cycle numpuk lewat update() di bawah, bukan lewat
      * pemanggil lain yang nulis bersamaan di tengah-tengah satu sync berlangsung). */
-    suspend fun snapshot(): SyncMeta = load()
+    override suspend fun snapshot(): SyncMeta = load()
 
-    suspend fun update(transform: (SyncMeta) -> SyncMeta): SyncMeta = mutex.withLock {
+    override suspend fun update(transform: (SyncMeta) -> SyncMeta): SyncMeta = mutex.withLock {
         val updated = transform(load())
         save(updated)
         updated
     }
 
-    suspend fun recordTombstone(entity: String, id: String, deletedAt: Long = System.currentTimeMillis()) {
+    override suspend fun recordTombstone(entity: String, id: String, deletedAt: Long) {
         update { meta -> meta.copy(tombstones = meta.tombstones + Tombstone(entity, id, deletedAt)) }
     }
 
-    suspend fun touchFlashcardSet(chapterId: String, updatedAt: Long = System.currentTimeMillis()) {
+    override suspend fun touchFlashcardSet(chapterId: String, updatedAt: Long) {
         update { meta -> meta.copy(flashcardSetUpdatedAt = meta.flashcardSetUpdatedAt + (chapterId to updatedAt)) }
     }
 }

@@ -1,10 +1,11 @@
 package com.ruangkerja.companion.data.sync
 
-import com.ruangkerja.companion.auth.SupabaseAuthManager
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.auth.AuthSession
+import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
@@ -27,21 +28,23 @@ import kotlinx.coroutines.withContext
  * pull ikut pola yang sama biar konsisten, walau LocalStorage sendiri nggak menegakkan foreign
  * key (jadi urutan pull sebenarnya nggak wajib, cuma buat rapi).
  */
-class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMetaStore) {
+class SyncManager(
+    private val repo: SyncLocalStore,
+    private val syncMeta: SyncMetaStore,
+    // [UBAH, 4 Des — audit SOLID DIP, langkah 5] Sesi login disuntik lewat antarmuka, bukan membaca object SupabaseAuthManager.
+    private val auth: AuthSession,
+    // Klien Supabase (Postgrest) diminta lewat fungsi supaya baru dibuat saat sinkron pertama dijalankan, bukan saat
+    // SyncManager dibuat (pembuatannya berat; lihat perbaikan startup v2.2.94). Perakit mengirim `{ SupabaseAuthManager.client }`.
+    private val remote: () -> SupabaseClient
+) : CloudSync {
 
-    sealed class SyncResult {
-        data class Success(val syncedAt: Long) : SyncResult()
-        data class Failure(val message: String) : SyncResult()
-        // [BARU] Akun yang lagi login BEDA dari akun yang terakhir disinkron di HP ini —
-        // syncNow() TIDAK jalanin push/pull APA PUN kalau ini kejadian (lihat pengecekan di
-        // awal syncNow() di bawah). previousEmail cuma buat ditampilin ke user di UI.
-        data class AccountMismatch(val previousEmail: String?) : SyncResult()
-    }
+    private val client get() = remote()
 
-    private val client get() = SupabaseAuthManager.client
+    // [BARU, 5 Des — audit SOLID OCP] Entitas yang disinkronkan, satu langkah per entitas (lihat SyncSteps.kt).
+    private val steps = syncSteps(repo, syncMeta)
 
-    suspend fun syncNow(): SyncResult = withContext(Dispatchers.IO) {
-        val user = SupabaseAuthManager.currentUser.value
+    override suspend fun syncNow(): SyncResult = withContext(Dispatchers.IO) {
+        val user = auth.currentUser.value
             ?: return@withContext SyncResult.Failure("Belum login — sinkronisasi butuh akun Google.")
         val userId = user.id
         try {
@@ -76,20 +79,11 @@ class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMet
             // ketinggalan.
             val syncStartedAt = System.currentTimeMillis()
 
-            pushWorkspaces(userId, watermark)
-            pushChapters(userId, watermark)
-            pushMaterials(userId, watermark)
-            pushFlashcardSets(userId, watermark, meta)
-            pushTasks(userId, watermark)
-            pushDrafts(userId, watermark)
+            // Urutan daftar `steps` = urutan lama (Ruang Kerja, Bab, Materi, flashcard, Tugas, Draf); lihat SyncSteps.kt.
+            for (step in steps) step.push(client, userId, watermark, meta)
             pushTombstones(userId, meta.tombstones)
 
-            pullWorkspaces(watermark)
-            pullChapters(watermark)
-            pullMaterials(watermark)
-            pullFlashcardSets(watermark)
-            pullTasks(watermark)
-            pullDrafts(watermark)
+            for (step in steps) step.pull(client, watermark)
 
             // Watermark & tombstone CUMA di-advance/dikosongkan kalau SEMUA langkah di atas
             // sukses (nggak ada exception) — kalau ada yang gagal di tengah jalan, syncNow()
@@ -128,8 +122,8 @@ class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMet
      * di-retry, lihat poin 3). Backup dari langkah 1 tetap ada di penyimpanan internal aplikasi
      * sebagai jaring pengaman kalau ternyata ada yang kelihatan janggal.
      */
-    suspend fun switchAccountAndPullFresh(filesDir: java.io.File): SyncResult = withContext(Dispatchers.IO) {
-        val user = SupabaseAuthManager.currentUser.value
+    override suspend fun switchAccountAndPullFresh(filesDir: java.io.File): SyncResult = withContext(Dispatchers.IO) {
+        val user = auth.currentUser.value
             ?: return@withContext SyncResult.Failure("Belum login.")
         try {
             repo.awaitFullyReady() // sama alasannya kayak di syncNow() - lihat catatan di sana
@@ -143,62 +137,35 @@ class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMet
         }
     }
 
-    // ═══════════════════════════════ PUSH ═══════════════════════════════
-    // Pola sama di semua fungsi push (kecuali flashcard, lihat catatan di sana): ambil semua
-    // baris lokal, saring yang updatedAt > watermark (berarti "berubah sejak sync terakhir"),
-    // upsert ke Supabase. Kalau kosong, skip request sama sekali (hemat 1 round-trip).
-
-    private suspend fun pushWorkspaces(userId: String, watermark: Long) {
-        val dirty = repo.allWorkspacesOnce().filter { it.updatedAt > watermark }
-        if (dirty.isNotEmpty()) client.from("workspaces").upsert(dirty.map { it.toRemote(userId) })
-    }
-
-    private suspend fun pushChapters(userId: String, watermark: Long) {
-        val dirty = repo.allChaptersOnce().filter { it.updatedAt > watermark }
-        if (dirty.isNotEmpty()) client.from("chapters").upsert(dirty.map { it.toRemote(userId) })
-    }
-
-    private suspend fun pushMaterials(userId: String, watermark: Long) {
-        val dirty = repo.allMaterialsOnce().filter { it.updatedAt > watermark }
-        if (dirty.isNotEmpty()) client.from("materials").upsert(dirty.map { it.toRemote(userId) })
-    }
-
-    private suspend fun pushTasks(userId: String, watermark: Long) {
-        val dirty = repo.allTasksOnce().filter { it.updatedAt > watermark }
-        if (dirty.isNotEmpty()) client.from("tasks").upsert(dirty.map { it.toRemote(userId) })
-    }
-
-    private suspend fun pushDrafts(userId: String, watermark: Long) {
-        val dirty = repo.drafts().first().filter { it.updatedAt > watermark }
-        if (dirty.isNotEmpty()) client.from("drafts").upsert(dirty.map { it.toRemote(userId) })
-    }
-
-    // Beda pola dari yang lain: FlashcardData/LocalStorage nggak punya field updatedAt sama
-    // sekali, jadi "kapan terakhir berubah" dilacak MANUAL lewat SyncMeta.flashcardSetUpdatedAt
-    // (lihat AppRepository.saveFlashcards). Chapter yang punya flashcard tapi BELUM PERNAH
-    // tercatat di situ (data lama dari SEBELUM fitur sync ini ada) tetap ikut di-push pas
-    // sinkronisasi PERTAMA — treated sebagai "pasti perlu di-push", bukan di-skip diam-diam.
-    private suspend fun pushFlashcardSets(userId: String, watermark: Long, meta: SyncMeta) {
-        val allSets = repo.allFlashcardSetsOnce()
-        if (allSets.isEmpty()) return
-        // [FIX] chapterId yang udah gak ada lagi di repo.allChaptersOnce() = flashcard "yatim" —
-        // LocalStorage.deleteChapter()/deleteWorkspace() (versi SEBELUM diperbaiki) gak nyentuh
-        // _flashcardMap sama sekali pas chapter-nya dihapus, jadi entrinya nyangkut nunjuk ke
-        // chapter_id yang udah nggak eksis di mana pun. Kalau ini ikut dipush, foreign key
-        // flashcard_sets_chapter_id_fkey NOLAK (chapter_id-nya emang beneran nggak ada, di lokal
-        // maupun di server) — makanya di-skip di sini, bukan cuma dicek watermark-nya doang.
-        val validChapterIds = repo.allChaptersOnce().map { it.id }.toSet()
-        val toPush = mutableListOf<RemoteFlashcardSet>()
-        for ((chapterId, cards) in allSets) {
-            if (chapterId !in validChapterIds) continue // yatim, chapter-nya udah nggak ada -> percuma dipush
-            val known = meta.flashcardSetUpdatedAt[chapterId]
-            if (known != null && known <= watermark) continue // udah disinkron, gak ada perubahan baru
-            val stamp = known ?: System.currentTimeMillis()
-            toPush += RemoteFlashcardSet(chapterId = chapterId, userId = userId, cards = cards, updatedAt = stamp)
-            if (known == null) syncMeta.touchFlashcardSet(chapterId, stamp) // mulai tracking dari sekarang
+    /**
+     * [BARU, 7 Des — v2.2.116, hapus akun] Urutan SENGAJA begini:
+     *  1. Panggil fungsi server `delete_my_account` (SECURITY DEFINER; hanya menghapus akun milik pemanggil, lihat
+     *     migrasi `delete_my_account_rpc`). Semua data pengguna ikut terhapus oleh ON DELETE CASCADE. Gagal (offline,
+     *     token kedaluwarsa, server menolak) -> berhenti DI SINI: akun masih ada, sesi dan catatan sinkron utuh.
+     *  2. BARU reset catatan sinkron lokal (`SyncMeta()` kosong). Tanpa ini, masuk lagi dengan akun Google yang sama
+     *     membuat akun BARU (id berbeda) dan terbaca "akun berbeda" oleh `checkAccount`, padahal akun lama sudah tidak ada.
+     *  3. Keluar. `signOut` sudah best-effort: sesi lokal dibersihkan walau permintaan logout ke server ditolak
+     *     (pengguna sudah terhapus, jadi penolakan itu wajar).
+     * Data lokal (materi, tugas, dst.) TIDAK dihapus; itu milik perangkat. Event Google Calendar yang sudah dibuat juga
+     * tidak dihapus (milik akun Google pengguna, bukan data RKR).
+     */
+    override suspend fun deleteAccount(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (auth.currentUser.value == null) return@withContext Result.failure(IllegalStateException("Belum login."))
+        try {
+            client.postgrest.rpc("delete_my_account")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
         }
-        if (toPush.isNotEmpty()) client.from("flashcard_sets").upsert(toPush)
+        // Akun sudah terhapus di server; kegagalan langkah lokal tidak boleh dilaporkan sebagai gagal hapus.
+        try { syncMeta.update { SyncMeta() } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        try { auth.signOut() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        Result.success(Unit)
     }
+
+    // ═══════════════════════════════ TOMBSTONE ═══════════════════════════════
+    // Push dan pull tiap entitas ada di SyncSteps.kt (satu SyncStep per entitas).
 
     // UPDATE (bukan upsert) manual per tombstone — baris yang mau di-soft-delete ini kemungkinan
     // BESAR udah ada di server (kecuali dibuat lalu langsung dihapus SEBELUM sempat sync sama
@@ -209,14 +176,16 @@ class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMet
     // pernah di-update sebelumnya dengan updated_at yang lebih baru dari deletedAt ini.
     // [FIX, 29 Okt — audit SEDANG #2] Nambahin filter eq("user_id", userId) di sini SEBAGAI
     // LAPISAN TAMBAHAN (defense-in-depth), BUKAN karena RLS dianggap salah — proteksi utama
-    // lintas-akun TETAP RLS sisi server (lihat catatan PULL di bawah, dan CATATAN JUJUR di
+    // lintas-akun TETAP RLS sisi server (lihat catatan PULL di SyncSteps.kt, dan CATATAN JUJUR di
     // header file ini soal belum pernah dites lawan project Supabase beneran). Ini jaga-jaga
     // murni: kalau suatu saat RLS policy-nya ada yang kurang pas, baris yang kena UPDATE dari
     // sini tetap gak bisa nyasar ke akun lain. Gak ngubah perilaku buat pemakaian normal (baris
     // yang di-update kan emang udah pasti milik userId yang lagi login).
     private suspend fun pushTombstones(userId: String, tombstones: List<Tombstone>) {
         for (t in tombstones) {
-            val (table, idColumn) = tableAndIdColumnFor(t.entity) ?: continue
+            val step = steps.firstOrNull { it.entity == t.entity } ?: continue
+            val table = step.table
+            val idColumn = step.idColumn
             client.from(table).update({
                 set("deleted_at", t.deletedAt)
                 set("updated_at", t.deletedAt)
@@ -227,69 +196,5 @@ class SyncManager(private val repo: AppRepository, private val syncMeta: SyncMet
                 }
             }
         }
-    }
-
-    // ═══════════════════════════════ PULL ═══════════════════════════════
-    // Pola sama di semua fungsi pull: ambil baris remote dengan updated_at > watermark (RLS
-    // server otomatis membatasi ke baris milik user yang login, TANPA perlu filter user_id
-    // manual di sini). Baris ber-deleted_at -> hapus BENERAN di lokal (applyRemoteDeleteX).
-    // Baris normal -> terapkan ke lokal (applyRemoteUpsertX). SEMUA lewat applyRemoteXxx, BUKAN
-    // insertX/updateX/deleteX biasa — lihat catatan panjang soal ini di AppRepository.kt.
-
-    private suspend fun pullWorkspaces(watermark: Long) {
-        val remote = client.from("workspaces").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteWorkspace>()
-        for (r in remote) {
-            if (r.deletedAt != null) repo.applyRemoteDeleteWorkspace(r.id) else repo.applyRemoteUpsertWorkspace(r.toLocal())
-        }
-    }
-
-    private suspend fun pullChapters(watermark: Long) {
-        val remote = client.from("chapters").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteChapter>()
-        for (r in remote) {
-            if (r.deletedAt != null) repo.applyRemoteDeleteChapter(r.id) else repo.applyRemoteUpsertChapter(r.toLocal())
-        }
-    }
-
-    private suspend fun pullMaterials(watermark: Long) {
-        val remote = client.from("materials").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteMaterial>()
-        for (r in remote) {
-            if (r.deletedAt != null) repo.applyRemoteDeleteMaterial(r.id) else repo.applyRemoteUpsertMaterial(r.toLocal())
-        }
-    }
-
-    private suspend fun pullTasks(watermark: Long) {
-        val remote = client.from("tasks").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteTask>()
-        for (r in remote) {
-            if (r.deletedAt != null) repo.applyRemoteDeleteTask(r.id) else repo.applyRemoteUpsertTask(r.toLocal())
-        }
-    }
-
-    private suspend fun pullDrafts(watermark: Long) {
-        val remote = client.from("drafts").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteDraft>()
-        for (r in remote) {
-            if (r.deletedAt != null) repo.applyRemoteDeleteDraft(r.id) else repo.applyRemoteUpsertDraft(r.toLocal())
-        }
-    }
-
-    private suspend fun pullFlashcardSets(watermark: Long) {
-        val remote = client.from("flashcard_sets").select { filter { gt("updated_at", watermark) } }.decodeList<RemoteFlashcardSet>()
-        for (r in remote) {
-            // Nggak ada "hapus satu flashcard set" tersendiri di LocalStorage — chapter yang jadi
-            // induknya juga bakal ke-pull sebagai deleted lewat pullChapters di atas (device asal
-            // yang hapus SUDAH nyatet tombstone buat KEDUANYA, lihat AppRepository.deleteChapter).
-            // Di sini cukup kosongkan isinya biar konsisten, bukan ninggalin data basi.
-            val cards = if (r.deletedAt != null) emptyList() else r.cards
-            repo.applyRemoteUpsertFlashcardSet(r.chapterId, cards, r.updatedAt)
-        }
-    }
-
-    private fun tableAndIdColumnFor(entity: String): Pair<String, String>? = when (entity) {
-        SyncEntity.WORKSPACE -> "workspaces" to "id"
-        SyncEntity.CHAPTER -> "chapters" to "id"
-        SyncEntity.MATERIAL -> "materials" to "id"
-        SyncEntity.TASK -> "tasks" to "id"
-        SyncEntity.DRAFT -> "drafts" to "id"
-        SyncEntity.FLASHCARD_SET -> "flashcard_sets" to "chapter_id" // PK-nya chapter_id, bukan id
-        else -> null
     }
 }

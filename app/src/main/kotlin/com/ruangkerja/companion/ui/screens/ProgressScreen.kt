@@ -6,8 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -25,6 +23,7 @@ import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import kotlinx.coroutines.flow.StateFlow
+import com.ruangkerja.companion.ui.assets.*
 
 // ── Layout section ini diadaptasi dari referensi Kotlin/Compose yang dikasih user (dashboard
 // bergaya "bento": cincin lingkaran buat rasio penyelesaian, kartu per-ruang-kerja pakai bar,
@@ -74,10 +73,10 @@ fun ProgressScreen(workspacesFlow: StateFlow<List<Workspace>>, tasksFlow: StateF
             }
             item {
                 val stats = listOf(
-                    Triple(Icons.Default.Folder, "Ruang Kerja", workspaces.size),
-                    Triple(Icons.Default.PendingActions, "Aktif", active),
-                    Triple(Icons.Default.TaskAlt, "Selesai", done),
-                    Triple(Icons.Default.ListAlt, "Total", tasks.size)
+                    Triple(RkrIcon.Folder.vector(), "Ruang Kerja", workspaces.size),
+                    Triple(RkrIcon.Clock.vector(), "Aktif", active),
+                    Triple(RkrIcon.Success.vector(), "Selesai", done),
+                    Triple(RkrIcon.ViewList.vector(), "Total", tasks.size)
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     stats.forEach { (icon, label, value) -> StatTile(icon, label, value, Modifier.weight(1f)) }
@@ -103,7 +102,7 @@ fun ProgressScreen(workspacesFlow: StateFlow<List<Workspace>>, tasksFlow: StateF
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     EyebrowLabel("Peta Pembagian Tugas")
                     if (workspaces.isEmpty()) {
-                        EmptyHint(Icons.Default.Folder, "Belum ada ruang kerja.", modifier = Modifier.padding(top = 4.dp))
+                        EmptyHint(RkrIcon.Folder.vector(), "Belum ada ruang kerja.", modifier = Modifier.padding(top = 4.dp))
                     } else {
                         workspaces.take(5).forEach { ws ->
                             val wsTasks = tasks.filter { it.workspaceId == ws.id }

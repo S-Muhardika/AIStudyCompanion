@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kebijakan Privasi — Ruang Kerja Ringkas</title>
+<meta name="description" content="Kebijakan privasi aplikasi Android Ruang Kerja Ringkas (com.ruangkerja.companion).">
+<style>
+:root{--bg:#fff;--fg:#1c2420;--muted:#55605a;--line:#d9e0dc;--accent:#0f7a56;--card:#f4f7f5}
+@media (prefers-color-scheme:dark){:root{--bg:#141917;--fg:#e6ece8;--muted:#a3aea8;--line:#2c3631;--accent:#3fd6a0;--card:#1b221f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 4rem}
+h1{font-size:1.7rem;line-height:1.25;margin:.2rem 0 .3rem}
+h2{font-size:1.2rem;margin:2.2rem 0 .6rem;padding-top:.4rem;border-top:1px solid var(--line)}
+p,li{color:var(--fg)}
+.muted{color:var(--muted);font-size:.92rem}
+a{color:var(--accent)}
+table{width:100%;border-collapse:collapse;margin:.8rem 0;font-size:.93rem}
+th,td{border:1px solid var(--line);padding:.5rem .6rem;text-align:left;vertical-align:top}
+th{background:var(--card)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;margin:1rem 0}
+.tablewrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Kebijakan Privasi</h1>
+<p class="muted">Aplikasi: <strong>Ruang Kerja Ringkas</strong> (Android, <code>com.ruangkerja.companion</code>)<br>
+Berlaku sejak: 7 Desember 2026 · Pengembang: Satrio Muhardika (S-Muhardika)</p>
+
+<div class="box">
+<strong>Ringkasnya.</strong> Materi, tugas, dan catatan Anda tersimpan di perangkat Anda. Data baru dikirim ke server bila Anda memilih masuk (untuk sinkronisasi) atau memakai fitur AI. Kami tidak menjual data, tidak memasang iklan, dan tidak memakai SDK analitik atau pelacak. Anda dapat menghapus akun dan seluruh datanya di cloud kapan saja dari dalam aplikasi, atau lewat <a href="hapus-akun.html">halaman permintaan hapus akun</a>.
+</div>
+
+<h2>1. Siapa kami</h2>
+<p>Ruang Kerja Ringkas dikembangkan dan dikelola oleh perorangan: Satrio Muhardika. Pertanyaan atau permintaan terkait data pribadi dapat dikirim ke <a href="mailto:satriomuhardika211@gmail.com">satriomuhardika211@gmail.com</a> (kontak utama) atau <a href="mailto:satriomuhardika000@gmail.com">satriomuhardika000@gmail.com</a> (cadangan).</p>
+
+<h2>2. Data yang tetap di perangkat Anda</h2>
+<p>Tanpa masuk dan tanpa memakai fitur AI, seluruh isi belajar Anda (Ruang Kerja, Bab, Materi, Catatan, Tugas, Draf, Jadwal, flashcard, mind map, dan riwayat Diskusi) hanya tersimpan di penyimpanan privat aplikasi. Pengenalan teks (OCR) dari foto dilakukan di perangkat dengan ML Kit; foto tidak dikirim ke server kami.</p>
+
+<h2>3. Data yang dikirim ke server, dan kapan</h2>
+<div class="tablewrap">
+<table>
+<thead><tr><th>Fitur</th><th>Data yang dikirim</th><th>Ke mana</th></tr></thead>
+<tbody>
+<tr><td>Masuk dengan email dan kata sandi (opsional)</td><td>Alamat email dan kata sandi Anda. Kata sandi disimpan server dalam bentuk hash (tidak dapat dibaca), dan tidak pernah kami lihat. Email konfirmasi dan email atur ulang kata sandi dikirim lewat layanan pengiriman email.</td><td>Supabase Auth (server milik pengembang, di-hosting Supabase) dan penyedia SMTP yang dipakai pengembang</td></tr>
+<tr><td>Masuk dengan Discord atau Facebook (opsional)</td><td>Dari penyedia yang Anda pilih: alamat email, nama atau nama pengguna, ID akun, dan foto profil bila tersedia. Proses masuk berlangsung di peramban pada situs penyedia; kata sandi penyedia tidak pernah sampai ke aplikasi atau server kami.</td><td>Supabase Auth; Discord atau Facebook sebagai penyedia identitas</td></tr>
+<tr><td>Masuk dengan Google (opsional)</td><td>Token identitas Google: alamat email, nama, dan ID akun Google. Foto profil Google dipakai sebagai avatar bila tersedia.</td><td>Supabase Auth (server milik pengembang, di-hosting Supabase)</td></tr>
+<tr><td>Sinkronisasi (setelah masuk)</td><td>Ruang Kerja, Bab (termasuk catatan, ringkasan, mind map), Materi, set flashcard, Tugas, dan Draf, beserta ID akun Anda. Nama tampilan yang Anda ubah.</td><td>Basis data Supabase; akses dibatasi per akun (row level security)</td></tr>
+<tr><td>Fitur AI bawaan (opsional, butuh masuk)</td><td>Teks yang Anda minta diproses: isi Materi atau Bab terkait, pertanyaan, potongan riwayat Diskusi, dan nama depan Anda pada fitur Diskusi. Jumlah permintaan AI per hari dicatat per akun dan per instalasi (ID acak, bukan ID iklan) untuk membatasi penyalahgunaan.</td><td>Fungsi server <code>ai-proxy</code>, lalu penyedia AI yang dipilih server: Google Gemini, Groq, OpenRouter, NVIDIA, Z.ai, Cohere, SiliconFlow, Cloudflare Workers AI, dan Aion Labs</td></tr>
+<tr><td>Fitur AI dengan kunci sendiri (opsional)</td><td>Teks yang sama, langsung dari perangkat ke penyedia yang Anda atur, memakai kunci milik Anda.</td><td>Penyedia pilihan Anda</td></tr>
+<tr><td>Impor dari URL (opsional)</td><td>Alamat halaman yang diimpor.</td><td>Jina Reader (<code>r.jina.ai</code>)</td></tr>
+<tr><td>Google Kalender (opsional)</td><td>Judul, deskripsi, dan tenggat Tugas yang Anda pilih untuk dimasukkan ke kalender, serta penghapusan event yang sama. Token akses diminta dari Google Play services di perangkat dan tidak dikirim ke server kami.</td><td>Google Calendar API</td></tr>
+<tr><td>Kalender perangkat (opsional)</td><td>Dibaca dan ditulis di perangkat lewat izin kalender Android. Tidak dikirim ke server kami.</td><td>Tidak keluar dari perangkat</td></tr>
+</tbody>
+</table>
+</div>
+<p>Teks yang dikirim ke penyedia AI diproses oleh penyedia tersebut menurut ketentuan dan kebijakan privasi mereka masing-masing; kami tidak mengendalikan cara mereka menyimpan data. Jangan mengirim informasi yang tidak ingin Anda bagikan ke penyedia AI.</p>
+
+<h2>4. Izin Android yang diminta</h2>
+<ul>
+<li><strong>Internet</strong>: masuk, sinkronisasi, AI, dan impor URL.</li>
+<li><strong>Kamera</strong>: memindai teks dari foto (diproses di perangkat).</li>
+<li><strong>Baca/tulis kalender</strong>: menambahkan tenggat Tugas ke kalender perangkat.</li>
+<li><strong>Notifikasi</strong>, <strong>alarm tepat waktu</strong>, dan <strong>mulai otomatis setelah boot</strong>: pengingat tugas dan pengingat harian.</li>
+</ul>
+<p>Semua izin bersifat opsional untuk fitur terkait; menolaknya hanya menonaktifkan fitur tersebut.</p>
+
+<h2>5. Cara kami memakai data</h2>
+<p>Data dipakai hanya untuk menjalankan fitur yang Anda pilih: autentikasi, sinkronisasi antarperangkat, menjawab permintaan AI Anda, dan membatasi penyalahgunaan layanan. Kami tidak menjual atau menyewakan data, tidak menampilkan iklan, dan tidak membuat profil pengguna untuk tujuan lain.</p>
+
+<h2>6. Penyimpanan, keamanan, dan penghapusan</h2>
+<ul>
+<li>Seluruh komunikasi jaringan memakai HTTPS. Data akun di server dilindungi aturan akses per akun (row level security).</li>
+<li><strong>Hapus akun di aplikasi</strong>: Akun &rarr; <em>Hapus Akun…</em>. Akun dan seluruh datanya di cloud (ruang kerja, bab, materi, tugas, kartu belajar, draf, profil, hitungan pemakaian akun) dihapus permanen dan tidak dapat dikembalikan.</li>
+<li><strong>Tanpa aplikasi</strong>: ikuti <a href="hapus-akun.html">halaman permintaan hapus akun</a>.</li>
+<li>Tidak ikut terhapus: data yang sudah ada di perangkat Anda (Anda yang mengelolanya; hapus aplikasi atau datanya lewat pengaturan Android), event yang sudah dibuat di Google Kalender (milik akun Google Anda), dan hitungan pemakaian AI per instalasi yang tidak terhubung ke akun.</li>
+<li>Cadangan terenkripsi atau log operasional di penyedia infrastruktur (Supabase dan penyedia AI) berada di luar kendali aplikasi dan mengikuti kebijakan mereka.</li>
+</ul>
+
+<h2>7. Layanan pihak ketiga</h2>
+<p>Aplikasi memakai layanan Google (Credential Manager, Google Play services, ML Kit, Calendar API), Supabase, Discord, Meta (Facebook), penyedia AI yang tercantum di bagian 3, dan Jina Reader. Masing-masing memiliki kebijakan privasi sendiri. Pustaka sumber terbuka yang dipakai dan lisensinya dapat dilihat di aplikasi (Pengaturan &rarr; Data &amp; Privasi &rarr; Lisensi Sumber Terbuka).</p>
+
+<h2>8. Anak-anak</h2>
+<p>Aplikasi ini tidak ditujukan bagi anak di bawah 13 tahun, dan kami tidak dengan sengaja mengumpulkan data dari mereka. Bila Anda mengetahui anak di bawah usia itu memiliki akun, hubungi kami agar akunnya dihapus.</p>
+
+<h2>9. Hak Anda</h2>
+<p>Anda dapat meminta akses, koreksi, atau penghapusan data pribadi Anda lewat email di bagian 1. Nama tampilan dapat diubah langsung di halaman Akun, dan penghapusan akun dapat dilakukan sendiri seperti pada bagian 6.</p>
+
+<h2>10. Perubahan kebijakan</h2>
+<p>Bila aplikasi mulai memproses data dengan cara baru, kebijakan ini diperbarui dan tanggal berlaku di bagian atas diubah. Riwayat perubahan tercatat di repositori publik proyek: <a href="https://github.com/S-Muhardika/AIStudyCompanion">github.com/S-Muhardika/AIStudyCompanion</a>.</p>
+
+<h2>English summary</h2>
+<p>Ruang Kerja Ringkas stores your study content on your device. Data is sent to our servers only if you sign in (account and optional sync) or use AI features, in which case the text you submit is processed by the AI providers listed in section 3. We do not sell data, show ads, or use analytics SDKs. You can delete your account and all cloud data in the app (Account &rarr; Delete Account) or via the <a href="hapus-akun.html">account deletion request page</a>. Contact: <a href="mailto:satriomuhardika211@gmail.com">satriomuhardika211@gmail.com</a>.</p>
+<p><strong>Google user data.</strong> If you choose to connect Google Calendar, the app requests the <code>https://www.googleapis.com/auth/calendar.events</code> scope solely to create and delete calendar events for the tasks you select. The access token is obtained on your device from Google Play services and is not sent to our servers. Ruang Kerja Ringkas's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+</main>
+</body>
+</html>

@@ -1,9 +1,12 @@
 package com.ruangkerja.companion.viewmodel
 
 import android.app.Application
-import com.ruangkerja.companion.auth.SupabaseAuthManager
-import com.ruangkerja.companion.data.sync.SyncManager
+import com.ruangkerja.companion.auth.AuthSession
+import com.ruangkerja.companion.auth.AuthUser
+import com.ruangkerja.companion.data.sync.CloudSync
+import com.ruangkerja.companion.data.sync.SyncResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -24,18 +27,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 // langsung ke controller (AppViewModel membuatnya saat membuat controller).
 //
 // AppViewModel TETAP jadi pintu depan: semua nama publik lama dipertahankan sebagai delegasi,
-// jadi NOL layar/UI yang perlu diubah. Kelas ini `internal` & TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.77]
+// jadi NOL layar/UI yang perlu diubah. Kelas ini `internal`; satu-satunya blok init (di bawah `currentUser`) hanya meluncurkan penyalin status login di thread latar.
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class AccountSyncController(
-    private val syncManager: SyncManager,
+    private val syncManager: CloudSync,
+    // [UBAH, 4 Des — audit SOLID DIP, langkah 5] Sesi login lewat antarmuka, bukan object SupabaseAuthManager.
+    private val auth: AuthSession,
     private val scope: CoroutineScope,
     private val app: Application
 ) {
     // Login opsional buat sinkronisasi/materi/tugas — jangan gate fitur-fitur itu di belakang
     // ini. [UBAH, 27 Okt] PENGECUALIAN: fitur AI bawaan (jalur ai-proxy, bukan BYOK) sekarang
     // WAJIB login — lihat komentar lengkap di SupabaseAuthManager.kt & CHANGELOG 27 Okt.
-    val currentUser: StateFlow<SupabaseAuthManager.AuthUser?> = SupabaseAuthManager.currentUser
+    //
+    // [UBAH, 2 Des — perbaikan startup] Dulu `= SupabaseAuthManager.currentUser`, yang menyentuh object itu LANGSUNG di
+    // main thread saat AppViewModel dibuat; inisialisasinya membuat klien Supabase (Ktor, memuat kotlin-reflect) dan
+    // membuat komposisi pertama macet >6 detik di HP yang lambat (rkr-diagnostik-20261201-235659.txt). Kini main thread
+    // tidak menyentuh object itu sama sekali: status login disalin ke flow lokal oleh coroutine di Dispatchers.Default
+    // (di sanalah object diinisialisasi). Nilai awal null sama dengan keadaan "belum login/masih Initializing" yang
+    // memang sudah ada; selebihnya perilaku tidak berubah (login, sinkron, dan tunggu-status-setelah-login memakai flow ini).
+    private val _currentUser = MutableStateFlow<AuthUser?>(null)
+    val currentUser: StateFlow<AuthUser?> = _currentUser
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            auth.currentUser.collect { _currentUser.value = it }
+        }
+    }
 
     private val _authLoading = MutableStateFlow(false)
     val authLoading: StateFlow<Boolean> = _authLoading
@@ -46,31 +64,40 @@ internal class AccountSyncController(
     // SupabaseAuthManager sekarang otomatis "hidup" & up-to-date begitu object-nya kesentuh
     // (val currentUser di atas), nggak butuh trigger manual lagi.
 
+    /**
+     * [BARU, 8 Des — v2.2.118] Yang dilakukan sesudah login APA PUN berhasil (Google, email, Discord, Facebook): tunggu
+     * `currentUser` terisi lalu sinkron otomatis. Penjelasan race condition ada di komentar di bawah (dulu bagian dari
+     * signInWithGoogle; diangkat jadi fungsi sendiri supaya semua cara masuk memakai jalur yang sama).
+     */
+    suspend fun awaitUserThenSync() {
+        // [FIX race condition, lihat laporan William 18 Sep] `currentUser` di
+        // SupabaseAuthManager diturunkan dari sessionStatus lewat .map{}.stateIn(scope
+        // MILIK OBJECT ITU SENDIRI, bukan viewModelScope) — begitu login di atas selesai, butuh SATU siklus dispatch lagi
+        // sebelum currentUser.value beneran pindah dari null ke AuthUser. Kalau syncNow() dipanggil TANPA nunggu itu, dia
+        // langsung liat currentUser.value == null dan diam-diam return, TANPA sync ATAU error apa pun. Timeout 3 detik cuma
+        // jaring pengaman; syncNow() sendiri tetap aman dipanggil sesudahnya.
+        withTimeoutOrNull(3000) { currentUser.filterNotNull().first() }
+        syncNow()
+    }
+
     fun signInWithGoogle(context: android.content.Context) = scope.launch {
         _authLoading.value = true
         _authError.value = null
-        SupabaseAuthManager.signInWithGoogle(context)
+        auth.signInWithGoogle(context)
             .onSuccess {
-                // [FIX race condition, lihat laporan William 18 Sep] `currentUser` di
-                // SupabaseAuthManager diturunkan dari sessionStatus lewat .map{}.stateIn(scope
-                // MILIK OBJECT ITU SENDIRI, bukan viewModelScope) — begitu signInWithGoogle() di
-                // atas selesai (network call-nya udah sukses), butuh SATU siklus dispatch lagi di
-                // scope terpisah itu sebelum currentUser.value beneran pindah dari null ke
-                // AuthUser. Kalau syncNow() dipanggil di sini TANPA nunggu itu, dia langsung liat
-                // currentUser.value == null (masih versi lama) dan diam-diam return@launch, TANPA
-                // sync ATAU error apa pun. Ini PERSIS gejala yang dilaporkan: auto-sync abis login
-                // nggak mindahin data & Settings bersih tanpa error, padahal tombol "Sinkron"
-                // manual (dipencet belakangan, pas currentUser udah pasti ke-update) selalu jalan
-                // normal. Timeout 3 detik cuma jaring pengaman kalau emisinya lebih lama dari
-                // dugaan — syncNow() sendiri tetap aman dipanggil sesudahnya baik currentUser
-                // udah update atau belum (null check di dalamnya masih berlaku sebagai fallback).
-                withTimeoutOrNull(3000) { currentUser.filterNotNull().first() }
-                syncNow()
+                awaitUserThenSync()
             }
             .onFailure { _authError.value = it.message ?: "Login gagal." }
         _authLoading.value = false
     }
-    fun signOut() = scope.launch { SupabaseAuthManager.signOut() }
+    fun signOut() = scope.launch { auth.signOut() }
+
+    /** [BARU, 7 Des — v2.2.116] Setelah akun dihapus: kosongkan status sinkron yang tersisa di layar. */
+    fun clearSyncState() {
+        _lastSyncedAt.value = null
+        _accountMismatchEmail.value = null
+        _syncError.value = null
+    }
 
     // [BARU, V2.0.1] Sinkronisasi cloud — SEPENUHNYA opsional, cuma aktif kalau user login.
     // Trigger: (1) otomatis sekali abis login sukses di atas, (2) manual lewat tombol "Sinkron
@@ -91,14 +118,14 @@ internal class AccountSyncController(
     private val _accountMismatchEmail = MutableStateFlow<String?>(null)
     val accountMismatchEmail: StateFlow<String?> = _accountMismatchEmail
 
-    private fun applySyncResult(result: SyncManager.SyncResult) {
+    private fun applySyncResult(result: SyncResult) {
         when (result) {
-            is SyncManager.SyncResult.Success -> {
+            is SyncResult.Success -> {
                 _lastSyncedAt.value = result.syncedAt
                 _accountMismatchEmail.value = null
             }
-            is SyncManager.SyncResult.Failure -> _syncError.value = result.message
-            is SyncManager.SyncResult.AccountMismatch -> _accountMismatchEmail.value = result.previousEmail ?: "akun lain"
+            is SyncResult.Failure -> _syncError.value = result.message
+            is SyncResult.AccountMismatch -> _accountMismatchEmail.value = result.previousEmail ?: "akun lain"
         }
     }
 

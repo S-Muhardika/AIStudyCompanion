@@ -1,16 +1,15 @@
 package com.ruangkerja.companion.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.ruangkerja.companion.auth.SupabaseAuthManager
+import com.ruangkerja.companion.AppContainer
+import com.ruangkerja.companion.RkrApplication
+import com.ruangkerja.companion.auth.AuthUser
 import com.ruangkerja.companion.data.AppRepository
 import com.ruangkerja.companion.data.db.*
-import com.ruangkerja.companion.data.sync.SyncManager
-import com.ruangkerja.companion.data.sync.SyncMetaStore
-import com.ruangkerja.companion.network.AiEngine
-import com.ruangkerja.companion.network.JinaExtractor
-import com.ruangkerja.companion.network.WebContentExtractor
+import com.ruangkerja.companion.data.profile.UserProfile
 import com.ruangkerja.companion.ui.theme.AccentChoice
 import com.ruangkerja.companion.ui.theme.ThemeMode
 import com.ruangkerja.companion.util.DateUtils
@@ -37,13 +36,16 @@ data class NewChapterPrompt(
 // pindah ke DiskusiController.kt, yang punya OptIn sendiri (sama seperti ChapterController dan MaterialController).
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val syncMeta = SyncMetaStore(app)
-    private val repo  = AppRepository(LocalStorage(app), syncMeta)
-    val ai            = AiEngine(app)
-    private val prefs = app.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+    // [UBAH, 4 Des — audit SOLID DIP, langkah 8] Objek konkret (penyimpanan, repository, sesi login, AI, pengambil isi web,
+    // sinkronisasi) tidak lagi dibuat di sini; diambil dari AppContainer milik RkrApplication. `as?` + cadangan
+    // `AppContainer(app)` menjaga ViewModel tetap bisa dibuat bila Application bukan RkrApplication.
+    private val container: AppContainer = (app as? RkrApplication)?.container ?: AppContainer(app)
+    private val repo  = container.repository
+    val ai            = container.ai
+    private val prefs = container.prefs
     // [BARU, 27 Nov — pilot audit SOLID] Controller ekosistem draft; WAJIB di atas semua properti yang
     // mengambil StateFlow-nya (draftMatch dst) — lihat catatan urutan inisialisasi di CHANGELOG v2.2.63.
-    private val draftSuggestions = DraftSuggestionController(repo, viewModelScope)
+    private val draftSuggestions = DraftSuggestionController(repo, repo, repo, repo, repo, viewModelScope)
     // [BARU, 28 Nov — audit SOLID, domain Tugas] Controller Tugas; WAJIB di atas properti yang mengambil
     // StateFlow-nya (tasks, taskError di bagian "Tasks" bawah) — urutan inisialisasi Kotlin, lihat v2.2.63.
     private val taskController = TaskController(repo, viewModelScope, app)
@@ -55,33 +57,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val preferencesController = PreferencesController(prefs, app)
     // [BARU, 29 Nov — audit SOLID, domain Ekspor/Backup] Controller ekspor/restore/laporan; tanpa state, jadi
     // urutan deklarasi tidak kritis, tetap ditaruh di sini bersama controller lain.
-    private val exportController = ExportController(repo, app)
+    private val exportController = ExportController(repo, repo, repo, repo, repo, app)
     // [BARU, 29 Nov — audit SOLID, domain Akun & Sinkronisasi] Controller akun + sinkronisasi cloud; WAJIB di atas
     // properti delegasinya (bagian "Akun & Sinkronisasi" bawah) — urutan inisialisasi Kotlin, lihat v2.2.63.
-    private val accountSyncController = AccountSyncController(SyncManager(repo, syncMeta), viewModelScope, app)
+    private val accountSyncController = AccountSyncController(container.cloudSync, container.authSession, viewModelScope, app)
+    // [BARU, 6 Des — v2.2.111, halaman Akun] Profil (nama tampilan, foto); DI BAWAH accountSyncController karena
+    // mengikuti `currentUser`-nya, dan DI ATAS properti delegasinya serta diskusiController (urutan inisialisasi Kotlin).
+    private val profileController = ProfileController(
+        viewModelScope, accountSyncController.currentUser, container.profileStore, container.profileCache, container.avatarSource
+    )
+    // [BARU, 8 Des — v2.2.118, login baru] Email + kata sandi, Discord, Facebook. Sinkron otomatis sesudah masuk memakai jalur
+    // yang sama dengan login Google (AccountSyncController.awaitUserThenSync).
+    private val loginController = LoginController(
+        scope = viewModelScope, auth = container.authSession, currentUser = accountSyncController.currentUser,
+        recoveryEvents = com.ruangkerja.companion.auth.AuthLinkEvents.passwordRecovery,
+        // Argumen bernama (bukan trailing lambda): lambda di ujung akan terikat ke parameter terakhir `socialWaitMillis` (Long).
+        afterSignIn = { accountSyncController.awaitUserThenSync() }
+    )
+    // [BARU, 7 Des — v2.2.116, hapus akun] DI BAWAH profileController (memakainya saat berhasil menghapus).
+    private val accountDeletionController = AccountDeletionController(viewModelScope, container.cloudSync) {
+        profileController.forget()
+        accountSyncController.clearSyncState()
+    }
     // [BARU, 29 Nov — audit SOLID, domain Pencarian/Ruang Kerja/Editor Materi/Pembuatan Bab AI/Bab] Controller
     // berikut WAJIB di atas properti delegasinya. Ruang Kerja dan Pembuatan Bab AI memakai ChapterController
     // (copyChapterDeep, insertChaptersBulk) — dulu lewat lambda, diganti 29 Nov saat Bab dipecah.
     // [BARU, 29 Nov — domain Bab (daftar)] chapterController DI ATAS workspace/generation: keduanya memakainya.
-    private val chapterController = ChapterController(repo, viewModelScope)
-    private val searchController = SearchController(repo)
-    private val workspaceController = WorkspaceController(repo, viewModelScope, chapterController)
+    private val chapterController = ChapterController(repo, repo, repo, viewModelScope)
+    private val searchController = SearchController(repo, repo, repo)
+    private val workspaceController = WorkspaceController(repo, repo, viewModelScope, chapterController)
     private val editorController = EditorController()
     private val chapterGenerationController = ChapterGenerationController(ai, viewModelScope, chapterController)
     // [BARU, 29 Nov — audit SOLID, domain Detail Bab/Materi/Ringkasan AI] chapterDetail DI ATAS materialController
     // (memberinya StateFlow bab aktif) dan di atas alias `_chId` (bagian "Chapter detail" bawah).
-    private val chapterDetail = ChapterDetailController(repo, viewModelScope, ai)
+    private val chapterDetail = ChapterDetailController(repo, repo, viewModelScope, ai)
     // [BARU, 29 Nov — audit SOLID langkah 3] Pengambil isi halaman web (Jina Reader) di balik interface; API key
     // Jina dibaca TIAP permintaan dan hanya dipakai kalau Fitur Lanjutan aktif (sama seperti key AI pribadi).
-    private val webExtractor: WebContentExtractor =
-        JinaExtractor(apiKey = { if (ai.advancedEnabled) ai.jinaApiKey.ifBlank { null } else null })
-    private val materialController = MaterialController(repo, viewModelScope, ai, webExtractor, chapterDetail.chapterId)
+    // [UBAH, 4 Des] Kini dibuat oleh AppContainer.
+    private val webExtractor = container.webExtractor
+    private val materialController = MaterialController(repo, repo, viewModelScope, ai, ai, webExtractor, chapterDetail.chapterId)
 
     // ── Akun & Sinkronisasi (opsional, V2.0.1) ─────────────
     // [PECAH, 29 Nov — audit SOLID, domain Akun & Sinkronisasi] Login Google, keluar, sinkronisasi cloud, dan
     // pindah akun pindah ke AccountSyncController.kt; di sini tinggal delegasi dengan nama publik yang sama
     // (UI tidak berubah). `SyncManager` kini dibuat oleh controller (hanya dipakai di sini).
-    val currentUser: StateFlow<SupabaseAuthManager.AuthUser?> = accountSyncController.currentUser
+    val currentUser: StateFlow<AuthUser?> = accountSyncController.currentUser
     val authLoading: StateFlow<Boolean> = accountSyncController.authLoading
     val authError: StateFlow<String?> = accountSyncController.authError
     val syncLoading: StateFlow<Boolean> = accountSyncController.syncLoading
@@ -90,9 +110,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val accountMismatchEmail: StateFlow<String?> = accountSyncController.accountMismatchEmail
 
     fun signInWithGoogle(context: android.content.Context) = accountSyncController.signInWithGoogle(context)
-    fun signOut() = accountSyncController.signOut()
-    fun syncNow() = accountSyncController.syncNow()
+    fun signOut() { profileController.forget(); accountSyncController.signOut() }
+
+    // [BARU, 8 Des — v2.2.118, login baru]
+    val loginLoading: StateFlow<Boolean> = loginController.loading
+    val loginError: StateFlow<String?> = loginController.error
+    val loginNotice: StateFlow<String?> = loginController.notice
+    val passwordRecovery: StateFlow<Boolean> = loginController.passwordRecovery
+    val passwordSaving: StateFlow<Boolean> = loginController.passwordSaving
+    val passwordError: StateFlow<String?> = loginController.passwordError
+    fun signInWithEmail(email: String, password: String) = loginController.signInWithEmail(email, password)
+    fun signUpWithEmail(email: String, password: String) = loginController.signUpWithEmail(email, password)
+    fun sendPasswordReset(email: String) = loginController.sendPasswordReset(email)
+    fun signInWithSocial(provider: com.ruangkerja.companion.auth.SocialProvider) = loginController.signInWithSocial(provider)
+    fun clearLoginMessages() = loginController.clearMessages()
+    fun setNewPassword(password: String) = loginController.setNewPassword(password)
+    fun dismissPasswordRecovery() = loginController.dismissRecovery()
+    // [UBAH, 6 Des — v2.2.111] Sinkron juga menyegarkan profil (nama yang diubah di perangkat lain ikut masuk).
+    fun syncNow() { accountSyncController.syncNow(); profileController.refresh() }
     fun switchAccount() = accountSyncController.switchAccount()
+
+    // [BARU, 7 Des — v2.2.116] Hapus akun (server + catatan sinkron + keluar); data lokal HP tetap.
+    val accountDeleting: StateFlow<Boolean> = accountDeletionController.deleting
+    val accountDeleteError: StateFlow<String?> = accountDeletionController.error
+    fun deleteAccount() = accountDeletionController.delete()
+    fun clearAccountDeleteError() = accountDeletionController.clearError()
+
+    // ── Profil (nama tampilan dan foto) ─────────────────────
+    val profile: StateFlow<UserProfile?> = profileController.profile
+    val avatar: StateFlow<Bitmap?> = profileController.avatar
+    val profileSaving: StateFlow<Boolean> = profileController.saving
+    val profileError: StateFlow<String?> = profileController.error
+    /** Nama depan untuk sapaan di Beranda; null bila belum masuk. */
+    val greetingName: StateFlow<String?> = profileController.greetingName
+    fun saveDisplayName(raw: String) = profileController.saveDisplayName(raw)
+    fun clearProfileError() = profileController.clearError()
+    fun refreshProfile() = profileController.refresh()
 
     // ── Theme & Accent, Bahasa, Layout ───────────────────────
     // [PECAH, 29 Nov — audit SOLID, domain Preferensi] State + penyimpanan SharedPreferences untuk tema, aksen,
@@ -166,6 +219,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── Workspaces ────────────────────────────────────────
     val isReady = repo.isReady().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    // [BARU, 5 Des — audit fondasi data] Kegagalan menulis data ke HP; ditampilkan sebagai pesan oleh MainActivity.
+    val storageWriteFailures: Flow<WriteFailure> = repo.writeFailures
     val workspaces: StateFlow<List<Workspace>> = workspaceController.workspaces
     val drafts = repo.drafts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     // [BARU, Fase 2 ekosistem draft] Riwayat buat layar Notification Center.
@@ -252,13 +307,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // [BARU, 29 Nov — audit SOLID, domain Mind Map] Controller Mind Map; WAJIB SETELAH `_chId` (dipakai lewat
     // lambda) dan SEBELUM properti `mindMap*` di bagian "Mind Map" bawah (mengambil StateFlow-nya) — urutan
     // inisialisasi Kotlin, lihat v2.2.63.
-    private val mindMapController = MindMapController(repo, viewModelScope, ai) { _chId.value }
+    private val mindMapController = MindMapController(repo, repo, viewModelScope, ai) { _chId.value }
     // [BARU, 29 Nov — audit SOLID, domain Flashcard] Controller Flashcard; aturan urutan sama seperti di atas.
     private val flashcardController = FlashcardController(repo, viewModelScope, ai) { _chId.value }
     // [BARU, 29 Nov — audit SOLID, domain Diskusi] Controller Diskusi; WAJIB SETELAH `_chId` (bab aktif dioper
     // ke konstruktor) dan SEBELUM properti `chatThreads`/`chat` dst di bagian "AI: Diskusi" bawah (mengambil
     // StateFlow-nya) — urutan inisialisasi Kotlin, lihat v2.2.63.
-    private val diskusiController = DiskusiController(repo, viewModelScope, ai, _chId)
+    private val diskusiController = DiskusiController(repo, repo, viewModelScope, ai, ai, _chId) { profileController.greetingName.value }
 
     fun selectChapter(id: String) {
         // [FIX] Laporan William: kerasa delay/gak stabil pas pindah halaman ke Bab. Akar

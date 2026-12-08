@@ -23,6 +23,7 @@ import com.ruangkerja.companion.util.DateUtils
 import com.ruangkerja.companion.util.draftDisplayTitle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import com.ruangkerja.companion.ui.assets.*
 
 // [BARU, Fase 2 ekosistem draft] "RKR Notification Center" — riwayat saran draft->workspace,
 // dikelompokkan per hari (spek bagian 7B). BEDA dari notifikasi Android (Fase 3, belum
@@ -78,10 +79,15 @@ fun NotificationCenterScreen(
             }
             if (history.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        "Belum ada saran pemindahan draft. Saran akan muncul di sini apabila terdapat draft yang kata kuncinya sesuai dengan salah satu Ruang Kerja Anda.",
-                        color = AppTextDim, fontSize = 13.sp, textAlign = TextAlign.Center
-                    )
+                    // [UBAH, 7 Des — v2.2.115] Ditambah ilustrasi Empty State; teks dan kondisinya tetap.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RkrIllustrationImage(RkrIllustration.EmptyNotification, Modifier.size(160.dp, 128.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Belum ada saran pemindahan draft. Saran akan muncul di sini apabila terdapat draft yang kata kuncinya sesuai dengan salah satu Ruang Kerja Anda.",
+                            color = AppTextDim, fontSize = 13.sp, textAlign = TextAlign.Center
+                        )
+                    }
                 }
             } else {
                 HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->

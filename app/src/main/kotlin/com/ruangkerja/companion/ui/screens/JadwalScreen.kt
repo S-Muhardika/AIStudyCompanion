@@ -9,41 +9,36 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.auth.GoogleCalendarAuth
+import com.ruangkerja.companion.auth.AuthUser
 import com.ruangkerja.companion.data.db.ScheduleEntry
 import com.ruangkerja.companion.data.db.Task
+import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.util.DateUtils
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
+import com.ruangkerja.companion.ui.assets.*
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 // [DITULIS ULANG TOTAL, 24 Nov — permintaan langsung William: "Halaman jadwal di buat kayak
@@ -87,16 +82,13 @@ import java.util.Locale
 //     ke sini (TaskScreen.kt dikosongkan, jadi ini satu-satunya salinan untuk baris tugas).
 //   - Kartu "Todo List" di Akses Cepat Beranda & item Favorit mengarah ke sini lewat
 //     `JadwalLaunchRequest` (langsung membuka chip "Tugas").
-//
-// [BELUM DIUJI DI COMPILER] sama seperti seluruh ronde di sandbox ini — sudah dicek
-// brace-balance + dibaca ulang logis, TAPI belum pernah benar-benar di-render/dijalankan.
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
 /** Permintaan satu-kali dari luar (Beranda/Favorit) agar Jadwal langsung membuka chip "Tugas".
  *  Plain var cukup — dibaca SEKALI saat JadwalScreen pertama kali dikomposisi lalu di-reset. */
 internal object JadwalLaunchRequest { var openTasksTab: Boolean = false }
 
-private data class UpcomingItem(
+internal data class UpcomingItem(
     val date: LocalDate,
     val isTask: Boolean,
     val title: String,
@@ -104,23 +96,53 @@ private data class UpcomingItem(
     val entry: ScheduleEntry? = null
 )
 
-private val ID_LOCALE = Locale("id", "ID")
-private val MONTH_YEAR_FMT = DateTimeFormatter.ofPattern("MMMM yyyy", ID_LOCALE)
+internal val ID_LOCALE = Locale("id", "ID")
+internal val MONTH_YEAR_FMT = DateTimeFormatter.ofPattern("MMMM yyyy", ID_LOCALE)
 private val FULL_DATE_FMT = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", ID_LOCALE)
-private val SHORT_DATE_FMT = DateTimeFormatter.ofPattern("d MMM", ID_LOCALE)
-private val WEEKDAY_HEADERS = listOf("Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab")
+internal val SHORT_DATE_FMT = DateTimeFormatter.ofPattern("d MMM", ID_LOCALE)
+internal val WEEKDAY_HEADERS = listOf("Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab")
+
+/**
+ * [BARU, 2 Des — audit SOLID ISP batch 3] Bagian Agenda yang dibutuhkan layar Jadwal dari luar: satu aliran state dan tiga aksi.
+ * Dibuat dari AppViewModel di MainActivity; layar ini tidak mengenal AppViewModel.
+ */
+class JadwalAgenda(
+    val scheduleEntries: StateFlow<List<ScheduleEntry>>,
+    val add: (title: String, startTime: String, endTime: String, location: String, daysOfWeek: Set<Int>) -> Unit,
+    val update: (ScheduleEntry) -> Unit,
+    val delete: (entryId: String) -> Unit
+)
+
+/**
+ * [BARU, 2 Des — audit SOLID ISP batch 3] Bagian Tugas yang dibutuhkan layar Jadwal dari luar: empat aliran state dan tujuh aksi.
+ * Dibuat dari AppViewModel di MainActivity; layar ini tidak mengenal AppViewModel.
+ */
+class JadwalTugas(
+    val tasks: StateFlow<List<Task>>,
+    val workspaces: StateFlow<List<Workspace>>,
+    val currentUser: StateFlow<AuthUser?>,
+    val taskError: StateFlow<String?>,
+    val clearError: () -> Unit,
+    val add: (title: String, desc: String, deadline: String, priority: Int, syncCalendar: Boolean, reminderOn: Boolean, reminderMinutes: Int, workspaceId: String?, googleToken: String?) -> Unit,
+    val delete: (taskId: String, googleToken: String?) -> Unit,
+    val toggleCalendarSync: (Task, googleToken: String?) -> Unit,
+    val toggleReminder: (Task) -> Unit,
+    val toggleDone: (Task) -> Unit,
+    val toggleFavorite: (Task) -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun JadwalScreen(vm: AppViewModel) {
-    val scheduleEntries by vm.scheduleEntries.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
+// [UBAH, 2 Des — audit SOLID ISP batch 3] Dulu menerima AppViewModel utuh (15 anggota dipakai); kini [JadwalAgenda] dan [JadwalTugas].
+fun JadwalScreen(agenda: JadwalAgenda, tugas: JadwalTugas) {
+    val scheduleEntries by agenda.scheduleEntries.collectAsStateWithLifecycle()
+    val tasks by tugas.tasks.collectAsStateWithLifecycle()
     // [BARU, 25 Nov — kelola Tugas di Jadwal] 3 StateFlow baru yang dibutuhkan AddTaskSheet
     // (workspaces/currentUser) + penanganan error vm.addTask/vm.deleteTask (taskError), pola
     // identik TaskScreen.kt.
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
-    val taskError by vm.taskError.collectAsStateWithLifecycle()
+    val workspaces by tugas.workspaces.collectAsStateWithLifecycle()
+    val currentUser by tugas.currentUser.collectAsStateWithLifecycle()
+    val taskError by tugas.taskError.collectAsStateWithLifecycle()
 
     // Pola identik layar lain (WorkspaceListScreen.kt todayDow) — gagal AMAN ke LocalDate.now()
     // device kalau DateUtils sempat melempar, bukan nge-crash seluruh layar.
@@ -143,7 +165,7 @@ fun JadwalScreen(vm: AppViewModel) {
     val snackbarHost = remember { SnackbarHostState() }
 
     LaunchedEffect(taskError) {
-        taskError?.let { snackbarHost.showSnackbar(it); vm.clearTaskError() }
+        taskError?.let { snackbarHost.showSnackbar(it); tugas.clearError() }
     }
 
     // [BARU, 26 Nov — dipindah dari TaskScreen.kt] Plumbing izin kalender/notifikasi + OAuth Google
@@ -198,25 +220,25 @@ fun JadwalScreen(vm: AppViewModel) {
     }
     fun deleteTaskFull(t: Task) {
         if (t.googleCalendarEventId != null) {
-            scope.launch { vm.deleteTask(t.id, GoogleCalendarAuth.getAccessTokenSilently(context)) }
+            scope.launch { tugas.delete(t.id, GoogleCalendarAuth.getAccessTokenSilently(context)) }
         } else {
-            vm.deleteTask(t.id)
+            tugas.delete(t.id, null)
         }
     }
     fun toggleCalendarFull(t: Task) {
         when {
             t.googleCalendarEventId != null ->
-                scope.launch { vm.toggleCalendarSync(t, GoogleCalendarAuth.getAccessTokenSilently(context)) }
-            t.calendarEventId != null -> vm.toggleCalendarSync(t)
+                scope.launch { tugas.toggleCalendarSync(t, GoogleCalendarAuth.getAccessTokenSilently(context)) }
+            t.calendarEventId != null -> tugas.toggleCalendarSync(t, null)
             else -> ensureGoogleCalendarAccess(
-                onDeviceFallback = { vm.toggleCalendarSync(t) },
-                onGoogleToken = { token -> vm.toggleCalendarSync(t, token) }
+                onDeviceFallback = { tugas.toggleCalendarSync(t, null) },
+                onGoogleToken = { token -> tugas.toggleCalendarSync(t, token) }
             )
         }
     }
     fun toggleReminderFull(t: Task) {
-        if (t.reminderEnabled) vm.toggleReminder(t)
-        else ensureNotificationPermission { vm.toggleReminder(t) }
+        if (t.reminderEnabled) tugas.toggleReminder(t)
+        else ensureNotificationPermission { tugas.toggleReminder(t) }
     }
     val visibleAllTasks = remember(tasks, taskStatusFilter) {
         if (taskStatusFilter == -1) tasks else tasks.filter { it.status == taskStatusFilter }
@@ -265,7 +287,7 @@ fun JadwalScreen(vm: AppViewModel) {
                 onClick = { showCreateMenu = true },
                 containerColor = AppAccent, contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(16.dp)
-            ) { Icon(Icons.Default.Add, "Tambah ke Jadwal", Modifier.size(22.dp)) }
+            ) { Icon(RkrIcon.Add.vector(), "Tambah ke Jadwal", Modifier.size(22.dp)) }
         }
     ) { padding ->
         LazyColumn(
@@ -323,7 +345,7 @@ fun JadwalScreen(vm: AppViewModel) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         EyebrowLabel("Agenda")
                         if (selectedAgenda.isEmpty()) {
-                            EmptyHint(Icons.Default.CalendarToday, "Tidak ada agenda di tanggal ini.", modifier = Modifier.padding(top = 2.dp))
+                            EmptyHint(RkrIcon.Calendar.vector(), "Tidak ada agenda di tanggal ini.", modifier = Modifier.padding(top = 2.dp))
                         } else {
                             Column(Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
                                 selectedAgenda.forEachIndexed { idx, entry ->
@@ -341,18 +363,18 @@ fun JadwalScreen(vm: AppViewModel) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         EyebrowLabel("Todo List")
                         if (selectedTasks.isEmpty()) {
-                            EmptyHint(Icons.Default.TaskAlt, "Tidak ada tugas dengan tenggat di tanggal ini.", modifier = Modifier.padding(top = 2.dp))
+                            EmptyHint(RkrIcon.TodoList.vector(), "Tidak ada tugas dengan tenggat di tanggal ini.", modifier = Modifier.padding(top = 2.dp))
                         } else {
                             Column(Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
                                 selectedTasks.forEachIndexed { idx, t ->
                                     if (idx > 0) HorizontalDivider(color = AppBorder.copy(alpha = 0.4f))
                                     TaskManageRow(
                                         task = t,
-                                        onToggle = { vm.toggleTask(t) },
+                                        onToggle = { tugas.toggleDone(t) },
                                         onDelete = { deleteTaskFull(t) },
                                         onToggleCalendar = { toggleCalendarFull(t) },
                                         onToggleReminder = { toggleReminderFull(t) },
-                                        onToggleFavorite = { vm.toggleFavoriteTask(t) },
+                                        onToggleFavorite = { tugas.toggleFavorite(t) },
                                         showDivider = false
                                     )
                                 }
@@ -381,21 +403,23 @@ fun JadwalScreen(vm: AppViewModel) {
                         Box(Modifier.fillMaxWidth().padding(vertical = Spacing.xl), contentAlignment = Alignment.Center) {
                             if (taskStatusFilter == -1) {
                                 EmptyView(
-                                    Icons.Outlined.TaskAlt,
+                                    RkrIcon.TodoList.vector(),
                                     "Belum ada tugas",
                                     "Catat tugas kuliah dan tenggatnya di sini, lengkap dengan pengingat dan sinkron kalender.",
                                     actionLabel = "Tambah Tugas",
-                                    actionIcon = Icons.Default.Add,
-                                    onAction = { showAddTask = true }
+                                    actionIcon = RkrIcon.Add.vector(),
+                                    onAction = { showAddTask = true },
+                                    illustration = RkrIllustration.EmptyTasks
                                 )
                             } else {
                                 EmptyView(
-                                    Icons.Outlined.TaskAlt,
+                                    RkrIcon.TodoList.vector(),
                                     "Belum ada tugas \"${taskStatusLabel(taskStatusFilter)}\"",
                                     "Tugas dengan status ini akan muncul di sini.",
                                     actionLabel = "Tampilkan Semua",
-                                    actionIcon = Icons.Default.Close,
-                                    onAction = { taskStatusFilter = -1 }
+                                    actionIcon = RkrIcon.Close.vector(),
+                                    onAction = { taskStatusFilter = -1 },
+                                    illustration = RkrIllustration.EmptyTasks
                                 )
                             }
                         }
@@ -404,11 +428,11 @@ fun JadwalScreen(vm: AppViewModel) {
                     items(visibleAllTasks, key = { it.id }) { t ->
                         TaskManageRow(
                             task = t,
-                            onToggle = { vm.toggleTask(t) },
+                            onToggle = { tugas.toggleDone(t) },
                             onDelete = { deleteTaskFull(t) },
                             onToggleCalendar = { toggleCalendarFull(t) },
                             onToggleReminder = { toggleReminderFull(t) },
-                            onToggleFavorite = { vm.toggleFavoriteTask(t) }
+                            onToggleFavorite = { tugas.toggleFavorite(t) }
                         )
                     }
                 }
@@ -418,7 +442,7 @@ fun JadwalScreen(vm: AppViewModel) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     EyebrowLabel("Agenda Mendatang")
                     if (upcoming.isEmpty()) {
-                        EmptyHint(Icons.Default.CalendarToday, "Tidak ada agenda/tugas dalam 14 hari ke depan.", modifier = Modifier.padding(top = 2.dp))
+                        EmptyHint(RkrIcon.Calendar.vector(), "Tidak ada agenda/tugas dalam 14 hari ke depan.", modifier = Modifier.padding(top = 2.dp))
                     } else {
                         Column(Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
                             upcoming.forEachIndexed { idx, u ->
@@ -441,11 +465,11 @@ fun JadwalScreen(vm: AppViewModel) {
             initial = currentEditing,
             onDismiss = { showDialog = false },
             onSave = { title, start, end, loc, days ->
-                if (currentEditing == null) vm.addScheduleEntry(title, start, end, loc, days)
-                else vm.updateScheduleEntry(currentEditing.copy(title = title.trim(), startTime = start.trim(), endTime = end.trim(), location = loc.trim(), daysOfWeek = days))
+                if (currentEditing == null) agenda.add(title, start, end, loc, days)
+                else agenda.update(currentEditing.copy(title = title.trim(), startTime = start.trim(), endTime = end.trim(), location = loc.trim(), daysOfWeek = days))
                 showDialog = false
             },
-            onDelete = currentEditing?.let { entry -> { vm.deleteScheduleEntry(entry.id); showDialog = false } }
+            onDelete = currentEditing?.let { entry -> { agenda.delete(entry.id); showDialog = false } }
         )
     }
 
@@ -465,228 +489,9 @@ fun JadwalScreen(vm: AppViewModel) {
             isLoggedIn = currentUser != null,
             onDismiss = { showAddTask = false },
             onAdd = { title, desc, deadline, priority, syncCalendar, reminderOn, reminderMinutes, wsId, token ->
-                vm.addTask(title, desc, deadline, priority, syncCalendar, reminderOn, reminderMinutes, wsId, token)
+                tugas.add(title, desc, deadline, priority, syncCalendar, reminderOn, reminderMinutes, wsId, token)
             },
             onCalendarUnavailable = { msg -> scope.launch { snackbarHost.showSnackbar(msg) } }
         )
-    }
-}
-
-/** Menu 2-pilihan (Agenda/Tugas) dipicu FAB Jadwal — gaya & struktur niru `CreateMenuSheet`
- *  (WorkspaceListScreen.kt, private di sana jadi TIDAK bisa dipinjam langsung — tulis ulang
- *  versi kecil khusus di sini, label/ikon beda konteks). */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun JadwalCreateMenuSheet(onDismiss: () -> Unit, onCreateAgenda: () -> Unit, onCreateTask: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sheetScope = rememberCoroutineScope()
-    fun closeSheet() { sheetScope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = AppBgCard,
-        contentColor = AppText,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = AppBorder) }
-    ) {
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Spacing.lg).padding(bottom = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Icon(Icons.Outlined.EditNote, null, tint = AppText, modifier = Modifier.size(22.dp))
-                Column {
-                    Text("Buat Baru", color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Pilih apa yang ingin Anda buat.", color = AppTextMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 1.dp))
-                }
-            }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgMuted)) {
-                JadwalCreateMenuRow(Icons.Default.CalendarToday, "Jadwal", "Kegiatan berulang mingguan, mis. kelas atau les.") {
-                    onCreateAgenda(); closeSheet()
-                }
-                HorizontalDivider(color = AppBorder.copy(alpha = 0.4f))
-                JadwalCreateMenuRow(Icons.Default.TaskAlt, "Todo List", "Tugas dengan tenggat, prioritas, dan pengingat.") {
-                    onCreateTask(); closeSheet()
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.card))
-                    .clickable { closeSheet() }
-                    .padding(horizontal = Spacing.sm, vertical = Spacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
-            ) {
-                Box(
-                    Modifier.size(22.dp).clip(CircleShape).border(1.dp, AppTextMuted, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Close, null, tint = AppTextMuted, modifier = Modifier.size(13.dp))
-                }
-                Text("Batal", color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun JadwalCreateMenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, desc: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.lg, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md)
-    ) {
-        Icon(icon, null, tint = AppAccent, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(desc, color = AppTextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 1.dp))
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(18.dp))
-    }
-}
-
-/** Kartu kalender bulan — grid 7 kolom (Minggu di kolom pertama, SESUAI referensi gambar
- *  William), dibangun pakai Column+Row biasa (BUKAN LazyVerticalGrid) karena cuma dipanggil
- *  dari dalam SATU `item{}` LazyColumn induk — nge-nest lazy-di-dalam-lazy butuh constraint
- *  tinggi manual & lebih riskan dipastikan benar tanpa compiler/preview, sedangkan grid 6×7
- *  sel biasa ringan banget buat di-render penuh tanpa virtualisasi. */
-@Composable
-private fun CalendarMonthCard(
-    visibleMonth: YearMonth,
-    selectedDate: LocalDate,
-    today: LocalDate,
-    hasAgendaOn: (LocalDate) -> Boolean,
-    hasTaskOn: (LocalDate) -> Boolean,
-    onPrevMonth: () -> Unit,
-    onNextMonth: () -> Unit,
-    onSelectDate: (LocalDate) -> Unit
-) {
-    Column(
-        Modifier.fillMaxWidth().background(AppBgCard, RoundedCornerShape(Radius.card)).border(1.dp, AppBorder, RoundedCornerShape(Radius.card)).padding(Spacing.md)
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onPrevMonth, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.ChevronLeft, "Bulan sebelumnya", tint = AppTextMuted, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                visibleMonth.atDay(1).format(MONTH_YEAR_FMT).replaceFirstChar { it.uppercase() },
-                color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold
-            )
-            IconButton(onClick = onNextMonth, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.ChevronRight, "Bulan berikutnya", tint = AppTextMuted, modifier = Modifier.size(20.dp))
-            }
-        }
-        Spacer(Modifier.height(Spacing.sm))
-        Row(Modifier.fillMaxWidth()) {
-            WEEKDAY_HEADERS.forEach { d ->
-                Text(d, color = AppTextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-
-        val firstOfMonth = visibleMonth.atDay(1)
-        val daysInMonth = visibleMonth.lengthOfMonth()
-        // java.time.DayOfWeek.value: 1=Senin..7=Minggu. Grid ini Minggu-kolom-pertama, jadi
-        // jumlah sel kosong di depan = dayOfWeek.value % 7 (Minggu(7)%7=0 — pas, Senin(1)%7=1
-        // sel kosong, ..., Sabtu(6)%7=6 sel kosong).
-        val leadingBlanks = firstOfMonth.dayOfWeek.value % 7
-        val cells = remember(visibleMonth) {
-            buildList<LocalDate?> {
-                repeat(leadingBlanks) { add(null) }
-                for (d in 1..daysInMonth) add(visibleMonth.atDay(d))
-                while (size % 7 != 0) add(null)
-            }
-        }
-        cells.chunked(7).forEach { week ->
-            Row(Modifier.fillMaxWidth()) {
-                week.forEach { date ->
-                    CalendarDayCell(
-                        date = date,
-                        isToday = date == today,
-                        isSelected = date == selectedDate,
-                        hasAgenda = date != null && hasAgendaOn(date),
-                        hasTask = date != null && hasTaskOn(date),
-                        onClick = onSelectDate,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarDayCell(
-    date: LocalDate?,
-    isToday: Boolean,
-    isSelected: Boolean,
-    hasAgenda: Boolean,
-    hasTask: Boolean,
-    onClick: (LocalDate) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier
-            .aspectRatio(1f)
-            .then(
-                if (date != null) {
-                    val d = date
-                    Modifier.clip(CircleShape).clickable { onClick(d) }
-                } else Modifier
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (date != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(28.dp).clip(CircleShape).background(if (isSelected) AppAccent else androidx.compose.ui.graphics.Color.Transparent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "${date.dayOfMonth}",
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.onPrimary
-                            isToday -> AppAccent
-                            else -> AppText
-                        },
-                        fontSize = 13.sp, fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.height(5.dp)) {
-                    if (hasAgenda) Box(Modifier.size(5.dp).clip(CircleShape).background(Success))
-                    if (hasTask) Box(Modifier.size(5.dp).clip(CircleShape).background(Warn))
-                }
-            }
-        }
-    }
-}
-
-/** Baris "Agenda Mendatang" — Agenda (ScheduleEntry) bisa diketuk buat ubah (reuse
- *  ScheduleEntryDialog, lewat callback `onClick`); Tugas SENGAJA TIDAK bisa diketuk (lihat
- *  catatan cakupan panjang di atas file ini — belum ada layar edit Tugas yang dibuka dari sini). */
-@Composable
-private fun UpcomingRow(item: UpcomingItem, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .let { if (!item.isTask) it.clickable(onClick = onClick) else it }
-            .padding(horizontal = Spacing.lg, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(
-            if (item.isTask) Icons.Default.TaskAlt else Icons.Default.CalendarToday,
-            null, tint = if (item.isTask) Warn else Success, modifier = Modifier.size(16.dp)
-        )
-        Column(Modifier.width(54.dp)) {
-            Text(item.date.format(SHORT_DATE_FMT), color = AppText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(item.date.dayOfWeek.getDisplayName(TextStyle.SHORT, ID_LOCALE), color = AppTextDim, fontSize = 10.sp)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(item.title, color = AppText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.sub, color = AppTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
-        }
-        if (!item.isTask) Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
     }
 }

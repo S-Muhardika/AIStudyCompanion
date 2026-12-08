@@ -1,9 +1,11 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChunkStore
+import com.ruangkerja.companion.data.MaterialStore
 import com.ruangkerja.companion.data.db.Material
 import com.ruangkerja.companion.data.db.MaterialChunk
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiEmbedder
+import com.ruangkerja.companion.network.AiTextActions
 import com.ruangkerja.companion.network.WebContentExtractor
 import com.ruangkerja.companion.rag.chunkText
 import kotlinx.coroutines.CoroutineScope
@@ -31,18 +33,19 @@ private const val EXPECTED_EMBEDDING_DIMENSIONS = 768
 //
 // `@OptIn(ExperimentalCoroutinesApi)` dibawa pindah karena `materials` memakai flatMapLatest. Kelas ini
 // `internal`, TANPA blok init. AppViewModel tetap pintu depan dengan nama publik yang sama.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.80]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MaterialController(
-    private val repo: AppRepository,
+    private val materialStore: MaterialStore,
+    private val chunkStore: ChunkStore,
     private val scope: CoroutineScope,
-    private val ai: AiEngine,
+    private val embedder: AiEmbedder,
+    private val textActions: AiTextActions,
     // [BARU, 29 Nov — audit SOLID langkah 3] Pengambil isi halaman web di balik interface (sekarang Jina Reader).
     private val extractor: WebContentExtractor,
     chapterId: StateFlow<String?>
 ) {
-    val materials = chapterId.flatMapLatest { if (it != null) repo.materials(it) else flowOf(emptyList()) }
+    val materials = chapterId.flatMapLatest { if (it != null) materialStore.materials(it) else flowOf(emptyList()) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Dipakai NotebookEditor buat aksi AI di teks terpilih. Suspend biasa (bukan viewModelScope.launch)
@@ -51,7 +54,7 @@ internal class MaterialController(
     // aksi AI yang gagal tampak "tidak terjadi apa-apa", mustahil dibedakan koneksi vs API. Sekarang
     // kegagalan dilempar apa adanya (AiException dengan pesan siap tampil); NotebookEditor yang
     // menangkap dan menampilkannya lewat Toast.
-    suspend fun runTextAction(action: String, text: String): String? = ai.textAction(action, text).trim()
+    suspend fun runTextAction(action: String, text: String): String? = textActions.textAction(action, text).trim()
 
     // [FIX] Dulu materi baru CUMA di-insert, gak pernah manggil reindexMaterial() — beda dari
     // updateMaterial() di bawah yang sudah benar. Efeknya: materi yang baru dibuat gak pernah
@@ -59,7 +62,7 @@ internal class MaterialController(
     // sekali. Sekarang disamain: insert dulu, baru reindex pakai id yang baru di-generate.
     fun addMaterial(chId: String, content: String, title: String = "") = scope.launch {
         val material = Material(chapterId = chId, title = title, content = content)
-        repo.insertMaterial(material)
+        materialStore.insertMaterial(material)
         reindexMaterial(material.id, chId, content)
     }
 
@@ -73,7 +76,7 @@ internal class MaterialController(
      *
      * Yang TIDAK dicakup heuristik ini: mengubah teks yang kehilangan struktur tabelnya balik
      * jadi tabel Markdown (butuh pemahaman semantik). Action AI "structureCleanup" (AiPrompts.kt)
-     * masih ada di kode buat itu — TINGGAL dipanggil manual lewat ai.textAction("structureCleanup",
+     * masih ada di kode buat itu — TINGGAL dipanggil manual lewat textActions.textAction("structureCleanup",
      * text) kalau nanti mau disediakan sebagai tombol opsional di editor, tapi SENGAJA TIDAK
      * otomatis lagi di sini.
      */
@@ -87,11 +90,11 @@ internal class MaterialController(
         addMaterial(chId, cleaned, page.title)
     }
     fun updateMaterial(id: String, chId: String, content: String, createdAt: Long, title: String = "") = scope.launch {
-        val existing = repo.materialsOnce(chId).find { it.id == id }
+        val existing = materialStore.materialsOnce(chId).find { it.id == id }
         val pinned = existing?.pinned ?: false
         // [FIX, 27 Nov] favorited dibawa juga — Material dibuat dari nol di sini, tanpa ini materi
         // favorit kehilangan tandanya tiap diedit.
-        repo.updateMaterial(Material(id = id, chapterId = chId, title = title, content = content, pinned = pinned, favorited = existing?.favorited ?: false, createdAt = createdAt))
+        materialStore.updateMaterial(Material(id = id, chapterId = chId, title = title, content = content, pinned = pinned, favorited = existing?.favorited ?: false, createdAt = createdAt))
         reindexMaterial(id, chId, content)
     }
 
@@ -104,8 +107,8 @@ internal class MaterialController(
     private fun reindexMaterial(materialId: String, chapterId: String, content: String) = scope.launch {
         try {
             val pieces = chunkText(content)
-            if (pieces.isEmpty()) { repo.replaceChunksForMaterial(materialId, emptyList()); return@launch }
-            val vectors = ai.embed(pieces, "RETRIEVAL_DOCUMENT")
+            if (pieces.isEmpty()) { chunkStore.replaceChunksForMaterial(materialId, emptyList()); return@launch }
+            val vectors = embedder.embed(pieces, "RETRIEVAL_DOCUMENT")
             // [KOREKSI, 11 Nov — "PLANNING IMPLEMENTASI RKR: PERBAIKAN RAG, CHUNKING, DAN
             // AUTOMATIC EMBEDDING" §3B] DULU embedding yang hilang/rusak cuma DIFILTER
             // (vectors.getOrElse(idx){emptyList()} lalu .filter{isNotEmpty()}) — jadi kegagalan
@@ -114,7 +117,7 @@ internal class MaterialController(
             // network/GeminiService.kt) tetap lolos dan MENGGANTI index lama yang lengkap dengan
             // yang baru tapi bolong. Index RAG materi ini jadi "setengah jadi" permanen sampai
             // materi diedit ulang & kebetulan embed-nya sukses penuh. Sekarang: index lama SAMA
-            // SEKALI TIDAK DISENTUH (repo.replaceChunksForMaterial TIDAK dipanggil) kalau validasi
+            // SEKALI TIDAK DISENTUH (chunkStore.replaceChunksForMaterial TIDAK dipanggil) kalau validasi
             // di bawah gagal di titik mana pun — exception yang sama (catch di bawah) atau
             // return@launch diam-diam PERSIS kayak kegagalan jaringan biasa, konsisten sama
             // prinsip "RAG murni enhancement, kegagalannya gak pernah bikin materi/Diskusi rusak".
@@ -126,9 +129,9 @@ internal class MaterialController(
                 c.embedding.size == EXPECTED_EMBEDDING_DIMENSIONS && c.embedding.all { it.isFinite() }
             }
             if (!allValid) return@launch
-            repo.replaceChunksForMaterial(materialId, chunks)
+            chunkStore.replaceChunksForMaterial(materialId, chunks)
         } catch (_: Exception) { /* offline/rate-limit/dst — didiamkan, lihat komentar di atas */ }
     }
-    fun deleteMaterial(id: String) = scope.launch { repo.deleteMaterial(id) }
-    fun togglePinMaterial(m: Material) = scope.launch { repo.updateMaterial(m.copy(pinned = !m.pinned)) }
+    fun deleteMaterial(id: String) = scope.launch { materialStore.deleteMaterial(id) }
+    fun togglePinMaterial(m: Material) = scope.launch { materialStore.updateMaterial(m.copy(pinned = !m.pinned)) }
 }

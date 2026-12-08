@@ -1,6 +1,8 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.FlashcardStore
+import com.ruangkerja.companion.data.MaterialStore
 import com.ruangkerja.companion.data.db.Chapter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,34 +27,35 @@ import kotlinx.coroutines.launch
 // SENGAJA tetap di AppViewModel: `buildChapterExportFile` (sudah di ExportController). Chapter detail kini
 // di ChapterDetailController/MaterialController (29 Nov, v2.2.80); `selectChapter` jadi koordinator di AppViewModel.
 // Kelas ini `internal`, TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.79]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ChapterController(
-    private val repo: AppRepository,
+    private val chapterStore: ChapterStore,
+    private val materialStore: MaterialStore,
+    private val flashcardStore: FlashcardStore,
     private val scope: CoroutineScope
 ) {
     private val _wsId = MutableStateFlow<String?>(null)
     fun selectWorkspace(id: String) { _wsId.value = id }
 
-    val chapters = _wsId.flatMapLatest { if (it != null) repo.chapters(it) else flowOf(emptyList()) }
+    val chapters = _wsId.flatMapLatest { if (it != null) chapterStore.chapters(it) else flowOf(emptyList()) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun addChapter(wsId: String, name: String, desc: String = "") = scope.launch {
-        val idx = repo.chapterCount(wsId)
-        repo.insertChapter(Chapter(workspaceId = wsId, name = name, description = desc, orderIndex = idx))
+        val idx = chapterStore.chapterCount(wsId)
+        chapterStore.insertChapter(Chapter(workspaceId = wsId, name = name, description = desc, orderIndex = idx))
     }
-    fun deleteChapter(id: String) = scope.launch { repo.deleteChapter(id) }
+    fun deleteChapter(id: String) = scope.launch { chapterStore.deleteChapter(id) }
 
     /** Inti insert banyak bab sekaligus, orderIndex dihitung SEKALI di awal lalu naik manual
      *  per item — bukan query ulang tiap insert. `suspend` biasa (bukan scope.launch)
      *  supaya bisa langsung di-`await` dari dalam coroutine lain (generateChaptersFromTopic/Text)
      *  tanpa jadi child coroutine terpisah yang nggak ke-tunggu. */
     suspend fun insertChaptersBulk(wsId: String, items: List<Pair<String, String>>) {
-        var idx = repo.chapterCount(wsId)
+        var idx = chapterStore.chapterCount(wsId)
         items.forEach { (name, desc) ->
             if (name.isNotBlank()) {
-                repo.insertChapter(Chapter(workspaceId = wsId, name = name.trim(), description = desc.trim(), orderIndex = idx))
+                chapterStore.insertChapter(Chapter(workspaceId = wsId, name = name.trim(), description = desc.trim(), orderIndex = idx))
                 idx++
             }
         }
@@ -65,10 +68,10 @@ internal class ChapterController(
 
     /** Update generik buat Edit (nama/deskripsi) — pemanggil kirim Chapter hasil `.copy()` biar
      *  field lain (summary/notes/mindMapJson/orderIndex) nggak ikut ketiban default kosong. */
-    fun updateChapterInfo(c: Chapter) = scope.launch { repo.updateChapter(c) }
+    fun updateChapterInfo(c: Chapter) = scope.launch { chapterStore.updateChapter(c) }
 
     fun moveChapter(ch: Chapter, targetWsId: String) = scope.launch {
-        repo.updateChapter(ch.copy(workspaceId = targetWsId, orderIndex = repo.chapterCount(targetWsId)))
+        chapterStore.updateChapter(ch.copy(workspaceId = targetWsId, orderIndex = chapterStore.chapterCount(targetWsId)))
     }
 
     /** Deep-copy satu bab (bab + semua materi + flashcard) ke workspace tujuan — dipakai baik
@@ -82,16 +85,16 @@ internal class ChapterController(
             favorited = false, // [27 Nov] salinan bukan favorit
             createdAt = System.currentTimeMillis()
         )
-        repo.insertChapter(copy)
-        repo.materialsOnce(src.id).forEach { m ->
-            repo.insertMaterial(m.copy(id = java.util.UUID.randomUUID().toString(), chapterId = newId, favorited = false, createdAt = System.currentTimeMillis()))
+        chapterStore.insertChapter(copy)
+        materialStore.materialsOnce(src.id).forEach { m ->
+            materialStore.insertMaterial(m.copy(id = java.util.UUID.randomUUID().toString(), chapterId = newId, favorited = false, createdAt = System.currentTimeMillis()))
         }
-        val cards = repo.flashcards(src.id)
-        if (cards.isNotEmpty()) repo.saveFlashcards(newId, cards.map { it.copy(id = java.util.UUID.randomUUID().toString()) })
+        val cards = flashcardStore.flashcards(src.id)
+        if (cards.isNotEmpty()) flashcardStore.saveFlashcards(newId, cards.map { it.copy(id = java.util.UUID.randomUUID().toString()) })
         return copy
     }
 
     fun duplicateChapter(ch: Chapter) = scope.launch {
-        copyChapterDeep(ch, ch.workspaceId, repo.chapterCount(ch.workspaceId), renameSuffix = true)
+        copyChapterDeep(ch, ch.workspaceId, chapterStore.chapterCount(ch.workspaceId), renameSuffix = true)
     }
 }

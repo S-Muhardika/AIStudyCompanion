@@ -1,10 +1,11 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.MaterialStore
 import com.ruangkerja.companion.data.db.Chapter
 import com.ruangkerja.companion.data.db.MindMapData
 import com.ruangkerja.companion.data.db.MindMapNode
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiMindMapService
 import com.ruangkerja.companion.util.MindMapCodec
 import com.ruangkerja.companion.util.MindMapOps
 import com.ruangkerja.companion.util.MindMapParser
@@ -29,12 +30,12 @@ import kotlinx.coroutines.launch
 //
 // AppViewModel TETAP jadi pintu depan: semua nama publik lama dipertahankan sebagai delegasi,
 // jadi NOL layar/UI yang perlu diubah. Kelas ini `internal` & TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.73]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class MindMapController(
-    private val repo: AppRepository,
+    private val chapterStore: ChapterStore,
+    private val materialStore: MaterialStore,
     private val scope: CoroutineScope,
-    private val ai: AiEngine,
+    private val mindMapService: AiMindMapService,
     private val chapterId: () -> String?
 ) {
     // [DITULIS ULANG sesuai spek Mind Map] Pohon BEBAS kedalaman dengan kategori bebas, urutan (ordered), label hubungan,
@@ -50,7 +51,7 @@ internal class MindMapController(
     private fun persistMindMap(data: MindMapData) {
         val chId = chapterId() ?: return
         val json = MindMapCodec.encode(data)
-        scope.launch { repo.chapter(chId)?.let { repo.updateChapter(it.copy(mindMapJson = json)) } }
+        scope.launch { chapterStore.chapter(chId)?.let { chapterStore.updateChapter(it.copy(mindMapJson = json)) } }
     }
     private fun updateMindMap(data: MindMapData) { _mindMap.value = data; persistMindMap(data) }
 
@@ -68,8 +69,8 @@ internal class MindMapController(
         _mindMapState.value = AiState()
         try {
             // Ringkasan (kerangka) + materi sumber (rincian): peta bisa lebih rinci daripada ringkasannya sendiri.
-            val source = MindMapSource.build(summary, repo.materialsOnce(ch.id).map { it.title to it.content })
-            val parsed = MindMapCodec.decodeAi(ai.mindMap(source))
+            val source = MindMapSource.build(summary, materialStore.materialsOnce(ch.id).map { it.title to it.content })
+            val parsed = MindMapCodec.decodeAi(mindMapService.mindMap(source))
             if (parsed != null) updateMindMap(parsed) else _mindMapState.value = AiState(error = "Format respons tidak valid. Coba lagi.")
         } catch (e: Exception) { _mindMapState.value = AiState(error = e.message) }
         finally { _mindMapLoading.value = false }
@@ -87,7 +88,7 @@ internal class MindMapController(
         _mindMapState.value = AiState()
         try {
             val (tree, idByShort) = MindMapOps.toPromptTree(current)
-            val meta = MindMapCodec.decodeEnrichment(ai.enrichMindMap(tree, maxOf(3, idByShort.size / 5)))
+            val meta = MindMapCodec.decodeEnrichment(mindMapService.enrichMindMap(tree, maxOf(3, idByShort.size / 5)))
             if (meta != null) {
                 // Gabungkan ke peta TERBARU (pengguna mungkin mengedit selama AI bekerja); id yang sudah hilang diabaikan.
                 updateMindMap(MindMapOps.enrich(_mindMap.value ?: current, meta, idByShort))
@@ -128,7 +129,7 @@ internal class MindMapController(
         _mindMap.value = null
         _mindMapState.value = AiState()
         val chId = chapterId() ?: return
-        scope.launch { repo.chapter(chId)?.let { repo.updateChapter(it.copy(mindMapJson = null)) } }
+        scope.launch { chapterStore.chapter(chId)?.let { chapterStore.updateChapter(it.copy(mindMapJson = null)) } }
     }
 
     // ── Edit manual (berbasis id; root = node berinduk-kosong, tidak bisa dihapus) ──

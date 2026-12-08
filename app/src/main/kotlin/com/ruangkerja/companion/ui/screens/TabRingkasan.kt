@@ -4,9 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -18,6 +15,7 @@ import com.ruangkerja.companion.ui.components.*
 import com.ruangkerja.companion.ui.theme.*
 import com.ruangkerja.companion.viewmodel.AiState
 import kotlinx.coroutines.flow.StateFlow
+import com.ruangkerja.companion.ui.assets.*
 
 // ── TAB: RINGKASAN ────────────────────────────────────────
 @Composable
@@ -46,14 +44,15 @@ internal fun TabRingkasan(
         } else {
             item {
                 EmptyView(
-                    Icons.Outlined.Summarize,
+                    RkrIcon.ContentRingkasan.vector(),
                     "Belum ada ringkasan",
                     if (mats.isEmpty()) "Tambahkan materi dulu di tab Materi, baru ringkasan bisa dibuat AI."
                     else "AI bisa merangkum semua materi yang sudah Anda tambahkan di bab ini.",
                     actionLabel = if (mats.isNotEmpty()) "Buat Ringkasan dari Materi" else null,
-                    actionIcon = if (mats.isNotEmpty()) Icons.Default.AutoAwesome else null,
+                    actionIcon = if (mats.isNotEmpty()) RkrIcon.Sparkles.vector() else null,
                     actionLoading = state.loading,
-                    onAction = if (mats.isNotEmpty()) onSummarize else null
+                    onAction = if (mats.isNotEmpty()) onSummarize else null,
+                    illustration = RkrIllustration.EmptySummary
                 )
             }
         }
@@ -61,7 +60,7 @@ internal fun TabRingkasan(
             item {
                 Column(Modifier.fillMaxWidth().background(Danger.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).border(1.dp, Danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.ErrorOutline, null, tint = Danger, modifier = Modifier.size(14.dp))
+                        Icon(RkrIcon.Error.vector(), null, tint = Danger, modifier = Modifier.size(14.dp))
                         Text("Tidak bisa membuat ringkasan", color = Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(state.error!!, color = AppTextMuted, fontSize = 12.sp, lineHeight = 17.sp)

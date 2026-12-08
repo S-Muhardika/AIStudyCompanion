@@ -1,6 +1,7 @@
 package com.ruangkerja.companion.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -33,10 +34,20 @@ class HttpClientsTest {
     }
 
     @Test
+    fun `klien gambar profil punya batas waktu 15-20-30 detik dan tidak mengikuti pengalihan https ke http`() {
+        assertEquals(15_000, HttpClients.image.connectTimeoutMillis)
+        assertEquals(20_000, HttpClients.image.readTimeoutMillis)
+        assertEquals(30_000, HttpClients.image.callTimeoutMillis)
+        assertFalse(HttpClients.image.followSslRedirects)
+    }
+
+    @Test
     fun `semua klien berbagi connection pool dan dispatcher`() {
         assertSame(HttpClients.ai.connectionPool, HttpClients.calendar.connectionPool)
         assertSame(HttpClients.ai.connectionPool, HttpClients.webReader.connectionPool)
         assertSame(HttpClients.ai.dispatcher, HttpClients.calendar.dispatcher)
         assertSame(HttpClients.ai.dispatcher, HttpClients.webReader.dispatcher)
+        assertSame(HttpClients.ai.connectionPool, HttpClients.image.connectionPool)
+        assertSame(HttpClients.ai.dispatcher, HttpClients.image.dispatcher)
     }
 }

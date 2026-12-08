@@ -10,9 +10,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -22,19 +19,55 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruangkerja.companion.data.db.Chapter
+import com.ruangkerja.companion.data.db.Workspace
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
-import com.ruangkerja.companion.viewmodel.AppViewModel
+import com.ruangkerja.companion.viewmodel.AiState
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3] Aksi menu kartu Bab (Duplikat, Ekspor Bab, Favorit) yang dipakai
+ * [ChapterCardGrid] dan [ChapterRow]; keduanya tidak perlu mengenal aksi daftar Bab yang lain.
+ */
+class BabMenuActions(
+    val duplicate: (Chapter) -> Unit,
+    val buildExportFile: suspend (chapterId: String) -> java.io.File?,
+    val toggleFavorite: (Chapter) -> Unit
+)
+
+/**
+ * [BARU, 3 Des — audit SOLID ISP batch 3] Seluruh yang dibutuhkan layar daftar Bab dari luar: lima aliran state,
+ * delapan aksi daftar (tambah, tambah banyak, ubah, pindah, hapus, ganti tampilan, buat dari topik, buat dari teks),
+ * dan [menu] untuk kartu. Dibuat dari AppViewModel di MainActivity; layar ini tidak mengenal AppViewModel.
+ */
+class DaftarBabUi(
+    val chapters: StateFlow<List<Chapter>>,
+    val workspaces: StateFlow<List<Workspace>>,
+    val layoutGrid: StateFlow<Boolean>,
+    val generationLoading: StateFlow<Boolean>,
+    val generationState: StateFlow<AiState>,
+    val toggleLayout: () -> Unit,
+    val add: (workspaceId: String, name: String, description: String) -> Unit,
+    val addBulk: (workspaceId: String, items: List<Pair<String, String>>) -> Unit,
+    val updateInfo: (Chapter) -> Unit,
+    val move: (Chapter, targetWorkspaceId: String) -> Unit,
+    val delete: (chapterId: String) -> Unit,
+    val generateFromTopic: (workspaceId: String, topic: String, count: Int?, onDone: () -> Unit) -> Unit,
+    val generateFromText: (workspaceId: String, text: String) -> Unit,
+    val menu: BabMenuActions
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Unit, onBack: () -> Unit) {
-    val chapters by vm.chapters.collectAsStateWithLifecycle()
-    val workspaces by vm.workspaces.collectAsStateWithLifecycle()
-    val layoutGrid by vm.layoutGrid.collectAsStateWithLifecycle()
-    val chapterGenLoading by vm.chapterGenLoading.collectAsStateWithLifecycle()
-    val chapterGenState by vm.chapterGenState.collectAsStateWithLifecycle()
+// [UBAH, 3 Des — audit SOLID ISP batch 3] Dulu menerima AppViewModel utuh (16 anggota dipakai); kini [DaftarBabUi].
+fun WorkspaceDetailScreen(wsId: String, daftar: DaftarBabUi, onOpen: (String) -> Unit, onBack: () -> Unit) {
+    val chapters by daftar.chapters.collectAsStateWithLifecycle()
+    val workspaces by daftar.workspaces.collectAsStateWithLifecycle()
+    val layoutGrid by daftar.layoutGrid.collectAsStateWithLifecycle()
+    val chapterGenLoading by daftar.generationLoading.collectAsStateWithLifecycle()
+    val chapterGenState by daftar.generationState.collectAsStateWithLifecycle()
     val ws = remember(workspaces, wsId) { workspaces.find { it.id == wsId } }
     var showCreate by remember { mutableStateOf(false) }
     var showBulkAdd by remember { mutableStateOf(false) }
@@ -45,7 +78,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
     var moveChapterTarget by remember { mutableStateOf<Chapter?>(null) }
 
     // ── Scan Daftar Isi: infrastruktur OCR/PDF sama persis kayak yang dipakai TabMateri,
-    // bedanya hasil teksnya dikirim ke vm.generateChaptersFromText (bukan vm.addMaterial).
+    // bedanya hasil teksnya dikirim ke daftar.generateFromText (bukan addMaterial).
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var ocrLoading by remember { mutableStateOf(false) }
@@ -65,7 +98,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                 }
                 ocrLoading = false
                 if (text.isBlank()) { ocrError = "Tidak ada teks terdeteksi dari pemindaian ini."; return@launch }
-                vm.generateChaptersFromText(wsId, text)
+                daftar.generateFromText(wsId, text)
             } catch (e: Exception) { ocrError = e.message; ocrLoading = false }
         }
     }
@@ -86,9 +119,9 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
         containerColor = AppBg,
         topBar = {
             AppHeader(title = ws?.name ?: "Ruang Kerja", subtitle = "${chapters.size} bab", onBack = onBack) {
-                IconButton(onClick = { vm.toggleLayoutGrid() }) {
+                IconButton(onClick = { daftar.toggleLayout() }) {
                     Icon(
-                        if (layoutGrid) Icons.Default.ViewList else Icons.Default.GridView,
+                        if (layoutGrid) RkrIcon.ViewList.vector() else RkrIcon.ViewGrid.vector(),
                         if (layoutGrid) "Tampilan Daftar" else "Tampilan Grid",
                         tint = AppTextMuted, modifier = Modifier.size(22.dp)
                     )
@@ -100,12 +133,13 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
             if (chapters.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(Spacing.lg), contentAlignment = Alignment.Center) {
                     EmptyView(
-                        Icons.Outlined.MenuBook,
+                        RkrIcon.BookOpen.vector(),
                         "Belum ada bab",
                         "Bab membagi materi dalam ruang kerja ini jadi bagian-bagian yang lebih mudah dipelajari.",
                         actionLabel = "Tambah Bab",
-                        actionIcon = Icons.Default.Add,
-                        onAction = { showCreate = true }
+                        actionIcon = RkrIcon.Add.vector(),
+                        onAction = { showCreate = true },
+                        illustration = RkrIllustration.EmptyWorkspace
                     )
                 }
             } else if (layoutGrid) {
@@ -117,7 +151,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                 ) {
                     items(chapters, key = { it.id }) { ch ->
-                        ChapterCardGrid(ch, chapters.indexOf(ch) + 1, vm, onClick = { onOpen(ch.id) }, onEdit = { editChapter = ch }, onMove = { moveChapterTarget = ch }, onDelete = { confirmDel = ch })
+                        ChapterCardGrid(ch, chapters.indexOf(ch) + 1, daftar.menu, onClick = { onOpen(ch.id) }, onEdit = { editChapter = ch }, onMove = { moveChapterTarget = ch }, onDelete = { confirmDel = ch })
                     }
                 }
             } else {
@@ -127,7 +161,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                     verticalArrangement = Arrangement.spacedBy(Spacing.md)
                 ) {
                     itemsIndexed(chapters, key = { _, it -> it.id }) { idx, ch ->
-                        EntranceItem(idx) { ChapterRow(ch, idx + 1, vm, onClick = { onOpen(ch.id) }, onEdit = { editChapter = ch }, onMove = { moveChapterTarget = ch }, onDelete = { confirmDel = ch }) }
+                        EntranceItem(idx) { ChapterRow(ch, idx + 1, daftar.menu, onClick = { onOpen(ch.id) }, onEdit = { editChapter = ch }, onMove = { moveChapterTarget = ch }, onDelete = { confirmDel = ch }) }
                     }
                 }
             }
@@ -160,10 +194,10 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
 
             SpeedDialFab(
                 items = listOf(
-                    SpeedDialItem("Tambah Bab", Icons.Default.Add) { showCreate = true },
-                    SpeedDialItem("Tambah Banyak Bab", Icons.Default.FormatListNumbered) { showBulkAdd = true },
-                    SpeedDialItem("Buat Otomatis (AI)", Icons.Default.AutoAwesome) { showAiGenerate = true },
-                    SpeedDialItem("Scan Daftar Isi", Icons.Outlined.CloudUpload) { showScanChooser = true }
+                    SpeedDialItem("Tambah Bab", RkrIcon.Add.vector()) { showCreate = true },
+                    SpeedDialItem("Tambah Banyak Bab", RkrIcon.ListNumbered.vector()) { showBulkAdd = true },
+                    SpeedDialItem("Buat Otomatis (AI)", RkrIcon.Sparkles.vector()) { showAiGenerate = true },
+                    SpeedDialItem("Scan Daftar Isi", RkrIcon.Scan.vector()) { showScanChooser = true }
                 )
             )
         }
@@ -178,7 +212,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                 Column { EyebrowLabel("Deskripsi (Opsional)", modifier = Modifier.padding(bottom = 6.dp)); AppInput(desc, { desc = it }, "Topik yang dipelajari...", singleLine = false, minLines = 2) }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
                     GhostBtn("Batal", { showCreate = false }, Modifier.weight(1f))
-                    PrimaryBtn("Tambah", { if (name.isNotBlank()) { vm.addChapter(wsId, name.trim(), desc.trim()); showCreate = false } }, Modifier.weight(2f), enabled = name.isNotBlank())
+                    PrimaryBtn("Tambah", { if (name.isNotBlank()) { daftar.add(wsId, name.trim(), desc.trim()); showCreate = false } }, Modifier.weight(2f), enabled = name.isNotBlank())
                 }
             }
         }
@@ -212,7 +246,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                         val items = if (fromPaste.isNotEmpty()) fromPaste.map { it to "" }
                                     else if (quickN != null) (1..quickN!!).map { "Bab $it" to "" }
                                     else emptyList()
-                        if (items.isNotEmpty()) { vm.addChaptersBulk(wsId, items); showBulkAdd = false }
+                        if (items.isNotEmpty()) { daftar.addBulk(wsId, items); showBulkAdd = false }
                     }, Modifier.weight(2f), enabled = pasteText.isNotBlank() || quickN != null)
                 }
             }
@@ -249,9 +283,9 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                     GhostBtn("Batal", { showAiGenerate = false }, Modifier.weight(1f))
                     PrimaryBtn("Buat", {
                         if (topic.isNotBlank() && !chapterGenLoading) {
-                            vm.generateChaptersFromTopic(wsId, topic.trim(), quickCount) { showAiGenerate = false }
+                            daftar.generateFromTopic(wsId, topic.trim(), quickCount) { showAiGenerate = false }
                         }
-                    }, Modifier.weight(2f), enabled = topic.isNotBlank() && !chapterGenLoading, icon = Icons.Default.AutoAwesome, loading = chapterGenLoading)
+                    }, Modifier.weight(2f), enabled = topic.isNotBlank() && !chapterGenLoading, icon = RkrIcon.Sparkles.vector(), loading = chapterGenLoading)
                 }
             }
         }
@@ -264,17 +298,17 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                 GhostBtn("Foto dari Galeri", {
                     showScanChooser = false
                     photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }, Modifier.fillMaxWidth(), icon = Icons.Default.Image)
+                }, Modifier.fillMaxWidth(), icon = RkrIcon.Image.vector())
                 GhostBtn("Ambil Foto", {
                     showScanChooser = false
                     val perm = android.Manifest.permission.CAMERA
                     val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     if (granted) { val u = com.ruangkerja.companion.ocr.createCaptureUri(context); pendingCameraUri = u; cameraLauncher.launch(u) } else camPermLauncher.launch(perm)
-                }, Modifier.fillMaxWidth(), icon = Icons.Default.PhotoCamera)
+                }, Modifier.fillMaxWidth(), icon = RkrIcon.Camera.vector())
                 GhostBtn("Impor PDF", {
                     showScanChooser = false
                     pdfPicker.launch(arrayOf("application/pdf"))
-                }, Modifier.fillMaxWidth(), icon = Icons.Default.PictureAsPdf)
+                }, Modifier.fillMaxWidth(), icon = RkrIcon.File.vector())
             }
         }
     }
@@ -289,7 +323,7 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = 4.dp)) {
                     GhostBtn("Batal", { editChapter = null }, Modifier.weight(1f))
                     PrimaryBtn("Simpan", {
-                        if (name.isNotBlank()) { vm.updateChapterInfo(ch.copy(name = name.trim(), description = desc.trim())); editChapter = null }
+                        if (name.isNotBlank()) { daftar.updateInfo(ch.copy(name = name.trim(), description = desc.trim())); editChapter = null }
                     }, Modifier.weight(2f), enabled = name.isNotBlank())
                 }
             }
@@ -305,9 +339,9 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
                 } else {
                     others.forEach { target ->
                         GhostBtn(target.name, {
-                            vm.moveChapter(ch, target.id)
+                            daftar.move(ch, target.id)
                             moveChapterTarget = null
-                        }, Modifier.fillMaxWidth(), icon = Icons.Outlined.FolderOpen)
+                        }, Modifier.fillMaxWidth(), icon = RkrIcon.Folder.vector())
                     }
                 }
                 GhostBtn("Batal", { moveChapterTarget = null }, Modifier.fillMaxWidth().padding(top = 4.dp))
@@ -320,10 +354,10 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
             onDismissRequest = { confirmDel = null },
             containerColor   = AppBgCard,
             shape            = RoundedCornerShape(Radius.dialog),
-            icon             = { Icon(Icons.Default.DeleteForever, null, tint = Danger) },
+            icon             = { Icon(RkrIcon.Delete.vector(), null, tint = Danger) },
             title            = { Text("Hapus Bab?", color = AppText, fontWeight = FontWeight.Bold) },
             text             = { Text("\"${ch.name}\" beserta semua materi, ringkasan, dan mind map di dalamnya akan dihapus permanen.", color = AppTextMuted, lineHeight = 20.sp) },
-            confirmButton    = { TextButton(onClick = { vm.deleteChapter(ch.id); confirmDel = null }) { Text("Hapus", color = Danger, fontWeight = FontWeight.Bold) } },
+            confirmButton    = { TextButton(onClick = { daftar.delete(ch.id); confirmDel = null }) { Text("Hapus", color = Danger, fontWeight = FontWeight.Bold) } },
             dismissButton    = { TextButton(onClick = { confirmDel = null }) { Text("Batal", color = AppTextMuted) } }
         )
     }
@@ -332,25 +366,25 @@ fun WorkspaceDetailScreen(wsId: String, vm: AppViewModel, onOpen: (String) -> Un
 // ── Aksi menu kartu Bab. [DIGABUNG, audit duplikasi 2 Okt] Dulu daftar aksi + fungsi ekspor bab ditulis
 // dua kali persis sama di ChapterCardGrid dan ChapterRow (grid vs daftar). Sekarang satu sumber. ──
 @Composable
-private fun chapterMenuActions(ch: Chapter, vm: AppViewModel, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit): List<CardMenuAction> {
+private fun chapterMenuActions(ch: Chapter, menu: BabMenuActions, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit): List<CardMenuAction> {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     return listOf(
-        CardMenuAction("Edit", Icons.Outlined.EditNote, onClick = onEdit),
-        CardMenuAction("Duplikat", Icons.Outlined.ContentCopy, onClick = { vm.duplicateChapter(ch) }),
-        CardMenuAction("Pindahkan", Icons.Outlined.DriveFileMove, onClick = onMove),
-        CardMenuAction("Ekspor Bab", Icons.Outlined.IosShare, onClick = {
-            launchExportShare(scope, ctx, "application/json", "Ekspor Bab", "Gagal ekspor bab.") { vm.buildChapterExportFile(ch.id) }
+        CardMenuAction("Edit", RkrIcon.Edit.vector(), onClick = onEdit),
+        CardMenuAction("Duplikat", RkrIcon.Copy.vector(), onClick = { menu.duplicate(ch) }),
+        CardMenuAction("Pindahkan", RkrIcon.FolderMove.vector(), onClick = onMove),
+        CardMenuAction("Ekspor Bab", RkrIcon.Share.vector(), onClick = {
+            launchExportShare(scope, ctx, "application/json", "Ekspor Bab", "Gagal ekspor bab.") { menu.buildExportFile(ch.id) }
         }),
         // [BARU, 27 Nov] Lihat catatan di workspaceMenuActions (WorkspaceListScreen.kt).
-        CardMenuAction(if (ch.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", if (ch.favorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, onClick = { vm.toggleFavoriteChapter(ch) }),
-        CardMenuAction("Hapus", Icons.Outlined.DeleteOutline, danger = true, onClick = onDelete)
+        CardMenuAction(if (ch.favorited) "Hapus dari Favorit" else "Tambah ke Favorit", RkrIcon.Favorite.vector(), onClick = { menu.toggleFavorite(ch) }),
+        CardMenuAction("Hapus", RkrIcon.Delete.vector(), danger = true, onClick = onDelete)
     )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChapterCardGrid(ch: Chapter, idx: Int, vm: AppViewModel, onClick: () -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+private fun ChapterCardGrid(ch: Chapter, idx: Int, menu: BabMenuActions, onClick: () -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
 
 
@@ -371,7 +405,7 @@ private fun ChapterCardGrid(ch: Chapter, idx: Int, vm: AppViewModel, onClick: ()
             CardOverflowMenu(
                 expanded = menuExpanded,
                 onExpandedChange = { menuExpanded = it },
-                actions = chapterMenuActions(ch, vm, onEdit, onMove, onDelete)
+                actions = chapterMenuActions(ch, menu, onEdit, onMove, onDelete)
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -381,8 +415,8 @@ private fun ChapterCardGrid(ch: Chapter, idx: Int, vm: AppViewModel, onClick: ()
         }
         if (ch.summary != null || ch.notes.isNotBlank()) {
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (ch.summary != null) Pill("Ringkasan", Success, Icons.Outlined.CheckCircleOutline)
-                if (ch.notes.isNotBlank()) Pill("Catatan", AppAccent, Icons.Outlined.EditNote)
+                if (ch.summary != null) Pill("Ringkasan", Success, RkrIcon.Success.vector())
+                if (ch.notes.isNotBlank()) Pill("Catatan", AppAccent, RkrIcon.ContentCatatan.vector())
             }
         }
     }
@@ -390,7 +424,7 @@ private fun ChapterCardGrid(ch: Chapter, idx: Int, vm: AppViewModel, onClick: ()
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChapterRow(ch: Chapter, idx: Int, vm: AppViewModel, onClick: () -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+private fun ChapterRow(ch: Chapter, idx: Int, menu: BabMenuActions, onClick: () -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
 
 
@@ -414,15 +448,15 @@ private fun ChapterRow(ch: Chapter, idx: Int, vm: AppViewModel, onClick: () -> U
                 if (ch.description.isNotBlank()) Text(ch.description, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                 if (ch.summary != null || ch.notes.isNotBlank()) {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (ch.summary != null) Pill("Ringkasan", Success, Icons.Outlined.CheckCircleOutline)
-                        if (ch.notes.isNotBlank()) Pill("Catatan", AppAccent, Icons.Outlined.EditNote)
+                        if (ch.summary != null) Pill("Ringkasan", Success, RkrIcon.Success.vector())
+                        if (ch.notes.isNotBlank()) Pill("Catatan", AppAccent, RkrIcon.ContentCatatan.vector())
                     }
                 }
             }
             CardOverflowMenu(
                 expanded = menuExpanded,
                 onExpandedChange = { menuExpanded = it },
-                actions = chapterMenuActions(ch, vm, onEdit, onMove, onDelete)
+                actions = chapterMenuActions(ch, menu, onEdit, onMove, onDelete)
             )
         }
         HorizontalDivider(color = AppBorder.copy(alpha = 0.5f))

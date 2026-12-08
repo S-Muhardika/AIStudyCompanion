@@ -24,7 +24,6 @@ import java.util.Locale
 // Tulis ke Downloads lewat MediaStore (Android 10+, tanpa izin tambahan; di Android 9 ke bawah
 // tidak menulis apa-apa). SEMUA jalur dibungkus try/catch: pencatat ini tidak boleh jadi
 // penyebab crash baru. Dihapus kapan saja dengan membuang 3 baris pemanggilnya di MainActivity.kt.
-// [BELUM DIUJI DI COMPILER]
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 object StartupDiagnostics {
     private const val HANG_MS = 6000L

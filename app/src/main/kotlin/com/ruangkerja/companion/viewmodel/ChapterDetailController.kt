@@ -1,8 +1,9 @@
 package com.ruangkerja.companion.viewmodel
 
-import com.ruangkerja.companion.data.AppRepository
+import com.ruangkerja.companion.data.ChapterStore
+import com.ruangkerja.companion.data.MaterialStore
 import com.ruangkerja.companion.data.db.Chapter
-import com.ruangkerja.companion.network.AiEngine
+import com.ruangkerja.companion.network.AiSummarizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,12 +21,12 @@ import kotlinx.coroutines.launch
 // reset status ringkasan) dan [load] (bagian async: baca bab dari repo dan isi `chapter`), plus
 // [clearSummaryState] buat clearTransientState(). Urutan pemanggilannya di AppViewModel PERSIS urutan lama.
 // Kelas ini `internal`, TANPA blok init.
-// [BELUM DIUJI DI COMPILER ANDROID — lihat CHANGELOG v2.2.80]
 // ════════════════════════════════════════════════════════════════════════════════════════════
 internal class ChapterDetailController(
-    private val repo: AppRepository,
+    private val chapterStore: ChapterStore,
+    private val materialStore: MaterialStore,
     private val scope: CoroutineScope,
-    private val ai: AiEngine
+    private val summarizer: AiSummarizer
 ) {
     private val _chId    = MutableStateFlow<String?>(null)
     val chapterId: StateFlow<String?> = _chId
@@ -41,17 +42,17 @@ internal class ChapterDetailController(
 
     /** Bagian async selectChapter(): baca bab dari repo, isi `chapter`, kembalikan hasilnya (bisa null). */
     suspend fun load(id: String): Chapter? {
-        val ch = repo.chapter(id)
+        val ch = chapterStore.chapter(id)
         _chapter.value = ch
         return ch
     }
 
     fun clearSummaryState() { _sumState.value = AiState() }
 
-    private fun refreshChapter() = scope.launch { _chId.value?.let { _chapter.value = repo.chapter(it) } }
+    private fun refreshChapter() = scope.launch { _chId.value?.let { _chapter.value = chapterStore.chapter(it) } }
 
-    fun saveNotes(ch: Chapter, notes: String) = scope.launch { repo.updateChapter(ch.copy(notes = notes)); refreshChapter() }
-    fun saveSummary(ch: Chapter, summary: String) = scope.launch { repo.updateChapter(ch.copy(summary = summary)); refreshChapter() }
+    fun saveNotes(ch: Chapter, notes: String) = scope.launch { chapterStore.updateChapter(ch.copy(notes = notes)); refreshChapter() }
+    fun saveSummary(ch: Chapter, summary: String) = scope.launch { chapterStore.updateChapter(ch.copy(summary = summary)); refreshChapter() }
 
     private val _sumState = MutableStateFlow(AiState())
     val sumState: StateFlow<AiState> = _sumState
@@ -59,10 +60,10 @@ internal class ChapterDetailController(
     fun summarize(ch: Chapter, extra: String = "") = scope.launch {
         _sumState.value = AiState(loading = true)
         try {
-            val mats = repo.materialsOnce(ch.id)
+            val mats = materialStore.materialsOnce(ch.id)
             val text = (mats.map { it.content } + listOfNotNull(extra.ifBlank { null })).joinToString("\n\n")
             if (text.isBlank()) { _sumState.value = AiState(error = "Tambahkan materi dulu."); return@launch }
-            saveSummary(ch, ai.summarize(text))
+            saveSummary(ch, summarizer.summarize(text))
             _sumState.value = AiState()
         } catch (e: Exception) { _sumState.value = AiState(error = e.message) }
     }

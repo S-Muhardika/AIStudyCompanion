@@ -6,9 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruangkerja.companion.data.db.*
 import com.ruangkerja.companion.ui.components.*
+import com.ruangkerja.companion.ui.assets.*
 import com.ruangkerja.companion.ui.theme.*
 
 // [PECAH, 21 Nov — Kelompok A audit SOLID] Seluruh isi file ini TADINYA bagian dari
@@ -97,8 +95,9 @@ internal data class MateriTerbaruRow(val material: Material, val chapterName: St
 
 /** Salam + tagline (BARU, 18-19 Nov, gantiin teks "Ruang Kerja" di header lama yang sekarang
  *  jadi wordmark "RKR" doang). `greeting` ("Selamat pagi"/dst) dihitung di WorkspaceListScreen
- *  (nol ubahan logic-nya, cuma PINDAH dari header ke sini). TANPA nama personal — AuthUser cuma
- *  punya id/email/accessToken, nggak ada field nama tampilan (lihat audit SupabaseAuthManager). */
+ *  (nol ubahan logic-nya, cuma PINDAH dari header ke sini). [UBAH, 6 Des — v2.2.111] `greeting` sekarang
+ *  memuat nama depan pengguna yang sudah masuk ("Selamat pagi, William"); tanpa login tetap tanpa nama. Nama dirangkai
+ *  di WorkspaceListScreen dari profil akun (data/profile), bukan dari AuthUser. */
 @Composable
 private fun GreetingHeader(greeting: String) {
     Column(Modifier.fillMaxWidth()) {
@@ -119,7 +118,7 @@ private fun TodoHariIniSection(tasksToday: List<Task>, onToggle: (Task) -> Unit)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         EyebrowLabel("Todo Hari Ini")
         if (tasksToday.isEmpty()) {
-            EmptyHint(Icons.Default.TaskAlt, "Tidak ada tugas dengan tenggat hari ini.", modifier = Modifier.padding(top = 2.dp))
+            EmptyHint(RkrIcon.TodoList.vector(), "Tidak ada tugas dengan tenggat hari ini.", modifier = Modifier.padding(top = 2.dp))
         } else {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(AppBgCard).border(1.dp, AppBorder, RoundedCornerShape(Radius.card))) {
                 tasksToday.forEachIndexed { idx, t ->
@@ -138,7 +137,7 @@ private fun TodoHariIniRow(task: Task, onToggle: (Task) -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
-            if (task.status == 2) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+            if (task.status == 2) RkrIcon.Success.vector() else RkrIcon.Radio.vector(),
             null, tint = if (task.status == 2) Success else AppTextMuted, modifier = Modifier.size(20.dp)
         )
         Text(
@@ -205,10 +204,10 @@ private fun AksesCepatRow(onDraft: () -> Unit, onFavorit: () -> Unit, onKalender
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         EyebrowLabel("Akses Cepat")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            AksesCepatItem(Icons.Outlined.EditNote, "Draft", Modifier.weight(1f), onClick = onDraft)
-            AksesCepatItem(Icons.Outlined.FavoriteBorder, "Favorit", Modifier.weight(1f), onClick = onFavorit)
-            AksesCepatItem(Icons.Outlined.CalendarMonth, "Kalender", Modifier.weight(1f), onClick = onKalender)
-            AksesCepatItem(Icons.Outlined.TaskAlt, "Todo List", Modifier.weight(1f), onClick = onTodoList)
+            AksesCepatItem(RkrIcon.Draft.vector(), "Draft", Modifier.weight(1f), onClick = onDraft)
+            AksesCepatItem(RkrIcon.Favorite.vector(), "Favorit", Modifier.weight(1f), onClick = onFavorit)
+            AksesCepatItem(RkrIcon.Calendar.vector(), "Kalender", Modifier.weight(1f), onClick = onKalender)
+            AksesCepatItem(RkrIcon.TodoList.vector(), "Todo List", Modifier.weight(1f), onClick = onTodoList)
         }
     }
 }
@@ -256,7 +255,7 @@ private fun LanjutkanCard(chapter: Chapter, workspace: Workspace, tasks: List<Ta
         // NOL diubah. [CATATAN JUJUR] ukuran tebakan proporsional, belum diukur di device.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("LANJUTKAN", color = AppAccent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-            Icon(Icons.Default.ChevronRight, null, tint = AppAccent, modifier = Modifier.size(16.dp))
+            Icon(RkrIcon.ChevronRight.vector(), null, tint = AppAccent, modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.height(2.dp))
         Text(chapter.name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -299,12 +298,12 @@ private fun MateriTerbaruRowItem(row: MateriTerbaruRow, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.lg, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(Icons.Outlined.Description, null, tint = AppAccent, modifier = Modifier.size(18.dp))
+        Icon(RkrIcon.ContentMateri.vector(), null, tint = AppAccent, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f)) {
             Text(row.material.title.ifBlank { "(Tanpa Judul Materi)" }, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text("${row.chapterName} · ${row.workspaceName}", color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
         }
-        Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
+        Icon(RkrIcon.ChevronRight.vector(), null, tint = AppTextDim, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -324,10 +323,10 @@ private fun JadwalHariIniSection(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             EyebrowLabel("Jadwal Hari Ini")
-            IconActionBtn(Icons.Default.Add, "Tambah Jadwal", 18.dp, onAddClick)
+            IconActionBtn(RkrIcon.Add.vector(), "Tambah Jadwal", 18.dp, onAddClick)
         }
         if (todayScheduleEntries.isEmpty()) {
-            EmptyHint(Icons.Default.CalendarToday, "Tidak ada jadwal untuk hari ini.", modifier = Modifier.padding(top = 2.dp))
+            EmptyHint(RkrIcon.Calendar.vector(), "Tidak ada jadwal untuk hari ini.", modifier = Modifier.padding(top = 2.dp))
         } else {
             Column(Modifier.fillMaxWidth()) {
                 todayScheduleEntries.forEachIndexed { idx, entry ->
@@ -359,7 +358,7 @@ private fun JadwalTimelineRow(entry: ScheduleEntry, isLast: Boolean, onClick: ()
                     }
                     if (sub.isNotBlank()) Text(sub, color = AppTextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
                 }
-                Icon(Icons.Default.ChevronRight, null, tint = AppTextDim, modifier = Modifier.size(16.dp))
+                Icon(RkrIcon.ChevronRight.vector(), null, tint = AppTextDim, modifier = Modifier.size(16.dp))
             }
         }
     }

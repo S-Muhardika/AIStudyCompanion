@@ -35,6 +35,16 @@ internal object HttpClients {
             .build()
     }
 
+    /** Foto profil (AvatarLoader): connect 15 s, read 20 s, seluruh panggilan 30 s; TIDAK mengikuti pengalihan https → http. */
+    val image: OkHttpClient by lazy {
+        root.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .followSslRedirects(false)
+            .build()
+    }
+
     /** Pengambil isi halaman web (Jina Reader): connect 20 s, read 40 s, tanpa batas seluruh panggilan. */
     val webReader: OkHttpClient by lazy {
         root.newBuilder()

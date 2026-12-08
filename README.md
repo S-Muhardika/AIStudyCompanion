@@ -229,6 +229,7 @@ impor materi dari URL (Firecrawl, Microlink, GNews/Currents, Crossref), impor OC
 - [`docs/ARSITEKTUR.md`](docs/ARSITEKTUR.md): keadaan arsitektur saat ini (lapisan, paket, controller, penyimpanan, sinkronisasi, jalur AI, status SOLID).
 - [`docs/KEPUTUSAN.md`](docs/KEPUTUSAN.md): catatan keputusan arsitektur beserta alasannya.
 - [`docs/PANDUAN_PASANG_DAN_TES.md`](docs/PANDUAN_PASANG_DAN_TES.md): cara memasang dan menguji tiap versi.
+- [`docs/PLAY_DATA_SAFETY.md`](docs/PLAY_DATA_SAFETY.md): bahan jawaban formulir Data Safety Play Console.
 - [`docs/audit/`](docs/audit/): laporan audit dan perbaikan (November 2026); lihat indeksnya di [`docs/audit/README.md`](docs/audit/README.md).
 - [`docs/riwayat/`](docs/riwayat/): arsip narasi lama changelog (versi 2.2.16 sampai 2.2.64), apa adanya.
 - [`ARSITEKTUR_EDITOR.md`](app/src/main/kotlin/com/ruangkerja/companion/editor/ARSITEKTUR_EDITOR.md) dan [`MINDMAP.md`](app/src/main/kotlin/com/ruangkerja/companion/util/MINDMAP.md): dokumen dua subsistem besar.
